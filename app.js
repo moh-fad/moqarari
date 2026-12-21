@@ -728,7 +728,9 @@ function vSettings() {
     <div class="aud"><h2>الصوت</h2>
     <div class="card"><label class="f" for="rec" style="margin-top:0">القارئ</label>
       <select id="rec"><option value="Husary_128kbps">الحصري — مرتّل</option><option value="Husary_Muallim_128kbps">الحصري — المعلّم (مع ترديد الأطفال)</option><option value="Husary_64kbps">الحصري — جودة أقل (أخفّ على الشبكة)</option></select>
-      <label class="f"><input type="checkbox" id="fix" ${S.fixAudio ? 'checked' : ''}> عند الخطأ في التسميع، يقرأ الحصري الآية</label></div></div>
+      <label class="f"><input type="checkbox" id="fix" ${S.fixAudio ? 'checked' : ''}> عند الخطأ في التسميع، يقرأ الحصري الآية</label>
+      <label class="f" for="errLim">إيقاف التسميع عند كثرة الأخطاء</label>
+      <select id="errLim"><option value="2">بعد خطأين</option><option value="3">بعد ثلاثة أخطاء</option><option value="5">بعد خمسة أخطاء</option><option value="0">دون إيقاف</option></select></div></div>
     <details class="card"><summary><b>نسخة احتياطية</b></summary>
       <p class="note">انسخ النص واحتفظ به، أو الصق نسخة سابقة واضغط «استرجاع».</p>
       <textarea id="bk"></textarea>
@@ -743,6 +745,7 @@ function vSettings() {
   $('#kidsT').onchange = e => { S.kids = e.target.checked; save(); applyTheme(); toast(S.kids ? 'تم تفعيل وضع الأطفال' : 'تم إيقاف وضع الأطفال'); };
   const rec = $('#rec'); rec.value = S.reciter; rec.onchange = () => { S.reciter = rec.value; save(); };
   $('#fix').onchange = e => { S.fixAudio = e.target.checked; save(); };
+  const el = $('#errLim'); el.value = String(errLimit()); el.onchange = () => { S.errLimit = +el.value; save(); };
   const bk = $('#bk'); bk.value = JSON.stringify(S);
   $('#bkCopy').onclick = () => { navigator.clipboard?.writeText(bk.value).then(() => toast('تم النسخ'), () => { bk.select(); toast('حدّد النص وانسخه'); }); };
   $('#bkLoad').onclick = () => { try { const s = JSON.parse(bk.value); if (!s || typeof s.plans !== 'object') throw 0; lsSet('miqrari.u.' + U.cur, JSON.stringify(s)); loadS(); save(); toast('تمت استعادة البيانات'); render(); } catch (e) { toast('النص غير صحيح'); } };
@@ -1164,6 +1167,7 @@ function openReader(ids, title) {
 const peeked = new Set();
 const BASM = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ';
 // تلوين التجويد: بيانات Quran.com، بتنحمّل بس لما يتفعّل التلوين
+const TJ_DESC = ['يأتي بعد حرف المدّ سكون أصلي أو حرف مشدّد في الكلمة نفسها.', 'يأتي بعد حرف المدّ همزة في الكلمة نفسها.', 'يأتي بعد حرف المدّ همزة في أول الكلمة التالية، أو سكون عارض عند الوقف.', 'حرف مدّ لا يأتي بعده همز ولا سكون.', 'اهتزاز الصوت عند نطق أحد حروف «قطب جد» ساكنًا.', 'تُقلب النون الساكنة أو التنوين ميمًا مع الغنّة إذا جاء بعدها حرف الباء.', 'تُدغم النون الساكنة أو التنوين مع الغنّة في أحد حروف «ينمو».', 'تُدغم الميم الساكنة في ميم بعدها مع الغنّة.', 'تُدغم النون الساكنة أو التنوين في اللام أو الراء بلا غنّة.', 'حرفان اتفقا في المخرج واختلفا في الصفة، مثل: «قد تبيّن».', 'حرفان تقاربا في المخرج والصفة، مثل: «ألم نخلقكم».', 'تُنطق النون الساكنة أو التنوين بين الإظهار والإدغام مع الغنّة، عند حروف الإخفاء الخمسة عشر.', 'تُخفى الميم الساكنة عند حرف الباء مع الغنّة.', 'صوت يخرج من الأنف في النون والميم المشدّدتين، بمقدار حركتين.', 'همزة الوصل واللام الشمسية والحروف التي تُكتب ولا تُنطق.'];
 const TJ_NAMES = [['مدّ لازم ٦ حركات', 0], ['مدّ واجب ٤–٥ حركات', 1], ['مدّ جائز ٢ أو ٤ أو ٦', 2], ['مدّ طبيعي حركتان', 3], ['قلقلة', 4], ['إقلاب', 5], ['إدغام بغنّة', 6], ['إدغام شفوي', 7], ['إدغام بلا غنّة', 8], ['إدغام متجانسين', 9], ['إدغام متقاربين', 10], ['إخفاء', 11], ['إخفاء شفوي', 12], ['غنّة', 13], ['لا يُلفظ', 14]];
 let tjLoading = false;
 function loadTJ(cb) {
@@ -1240,7 +1244,7 @@ function vRead() {
         <select id="hideSel" class="sel" aria-label="إخفاء النص"><option value="none">النص ظاهر</option><option value="all">إخفاء الآيات</option><option value="first">إظهار أول كلمة فقط</option></select>
         <button class="chip ${S.tajweed ? 'on' : ''}" id="tjBtn" aria-pressed="${S.tajweed ? 'true' : 'false'}">تلوين التجويد</button>
       </div>
-      ${S.tajweed ? `<details class="tjleg"><summary>دليل ألوان التجويد</summary><div class="legend">${TJ_NAMES.map(([n, c]) => `<span><i class="t${c}"></i>${n}</span>`).join('')}</div><p class="note">مصدر أحكام التجويد: بيانات موقع Quran.com. وتبقى القراءة على الشيخ هي الأصل.</p></details>` : ''}
+      ${S.tajweed ? `<details class="tjleg" id="tjGuide" ${S.tjGuideClosed ? '' : 'open'}><summary>دليل أحكام التجويد</summary><div class="tjguide">${TJ_NAMES.map(([n, c]) => `<div><i class="t${c}"></i><span><b>${n}</b>${TJ_DESC[c]}</span></div>`).join('')}</div><p class="note">مصدر أحكام التجويد: بيانات موقع Quran.com. وتبقى القراءة على الشيخ هي الأصل.</p></details>` : ''}
       <div class="row">
         <button class="btn sm pri" id="qzBtn">اختبار</button>
         <button class="btn sm pri aud recb" id="recBtn">تسميع صوتي</button>
@@ -1265,6 +1269,7 @@ function vRead() {
   const rt = $('#rToday'); if (rt) rt.onclick = () => openReader(todayE.ids, `${todayE.type === 'lesson' ? 'تسميع' : 'ورد'} اليوم: ${idsTxt(todayE.ids)}`);
   view.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { R.mode = b.dataset.m; stopRecite(); render(); });
   $('#hideSel').onchange = e => { R.hide = e.target.value; applyHide(); };
+  const tg = $('#tjGuide'); if (tg) tg.ontoggle = () => { S.tjGuideClosed = !tg.open; save(); };
   $('#tjBtn').onclick = () => { S.tajweed = !S.tajweed; save(); if (S.tajweed && !window.TAJWEED) { toast('جارٍ تحميل التجويد…'); loadTJ(() => { if (TAB === 'read') render(); }); } else render(); };
   view.querySelectorAll('[data-fz]').forEach(b => b.onclick = () => { S.fs = Math.min(1.8, Math.max(0.7, Math.round((S.fs + b.dataset.fz * 0.1) * 10) / 10)); save(); applyTheme(); });
   $('#qzBtn').onclick = () => startQuiz(R.ids, R.all ? 'المقرّر' : R.title.split(':')[0]);
@@ -1411,7 +1416,7 @@ function chime(up) {
     notes.forEach((f, k) => {
       const o = ACX.createOscillator(), g = ACX.createGain(), t = t0 + k * 0.11;
       o.type = 'sine'; o.frequency.value = f;
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
       o.connect(g).connect(ACX.destination); o.start(t); o.stop(t + 0.25);
     });
   } catch (e) {}
@@ -1427,11 +1432,13 @@ function startRecite() {
   const W = els.map(el => ({ el, n: nz(el.textContent), g: +el.closest('.ay').dataset.g, i: +el.dataset.i })).filter(w => w.n);
   if (!W.length) return;
   RC = { W, ptr: 0, miss: 0, errs: [], errG: new Set(), active: true, paused: false, d: !!useD };
-  $('#rcGo').hidden = true;
+  const go = $('#rcGo'); go.hidden = true; go.textContent = 'متابعة الاستماع'; go.onclick = () => { if (RC && RC.d) listen(); };
   panel.classList.add('on'); $('#recBtn').textContent = 'إيقاف التسميع';
   $('#rcStop').textContent = 'إنهاء'; $('#rcStop').onclick = () => finishRecite(true);
   $('#rcMsg').textContent = 'ابدأ القراءة من أول المقطع…'; $('#rcHeard').textContent = '';
-  chime(true); setCur(); listen();
+  chime(true); setCur(); setState();
+  // الإملاء يجب أن يبدأ مباشرة من الضغطة، أما المايك فينتظر انتهاء النغمة كي لا يقطعها الهاتف
+  if (RC.d) listen(); else { const me = RC; setTimeout(() => { if (RC === me) listen(); }, 320); }
 }
 function setState() { $('#rcState').innerHTML = RC && !RC.paused ? '<span class="dot"></span>جارٍ الاستماع…' : 'الحصري يقرأ…'; }
 function listen() {
@@ -1478,9 +1485,11 @@ function okAt(i) {
   w.el.classList.remove('err');
   RC.ptr = i + 1; RC.miss = 0;
 }
+const errLimit = () => (S.errLimit ?? 3);
 function errAt(i, why) {
   const w = RC.W[i];
   if (!w.el.classList.contains('err')) { RC.errs.push(w.el.textContent); RC.errG.add(w.g); recordErr(w.g, w.i); }
+  RC.nErr = (RC.nErr || 0) + 1; if (errLimit() && RC.nErr >= errLimit()) RC.over = true;
   w.el.classList.add('err', 'shown');
   $('#rcMsg').innerHTML = `${why}: <b>${esc(w.el.textContent)}</b>`;
 }
@@ -1502,8 +1511,10 @@ function feed(toks) {
     }
     if (jumped) continue;
     if (p > 0 && eq(t, W[p - 1].n)) continue;
-    if (++RC.miss >= 2) { RC.miss = 0; errAt(p, 'الصواب'); correct(W[p].g); return; }
+    if (++RC.miss >= 2) { RC.miss = 0; errAt(p, 'الصواب'); if (RC.over) break; correct(W[p].g); return; }
+    if (RC.over) break;
   }
+  if (RC && RC.over) { finishRecite('limit'); return; }
   if (!RC) return;
   setCur();
   if (RC.ptr >= W.length) finishRecite(false);
@@ -1516,14 +1527,23 @@ function correct(g) {
 }
 function finishRecite(manual) {
   if (!RC) return;
-  chime(false);
-  const errs = RC.errs, total = RC.W.length, got = RC.ptr, errG = RC.errG, W = RC.W;
+  const errs = RC.errs, nErr = RC.nErr || 0, total = RC.W.length, got = RC.ptr, errG = RC.errG, W = RC.W;
   if (RC.d) { try { DCAP.stop().catch(() => {}); } catch (e) {} }
   RC.active = false; try { RC.rec && RC.rec.abort(); } catch (e) {}
   $('#rcGo').hidden = true;
-  RC = null; stopPlay();
+  RC = null; stopPlay(); setTimeout(() => chime(false), 120);
   document.querySelectorAll('.w.cur').forEach(x => x.classList.remove('cur'));
   const b = $('#recBtn'); if (b) b.textContent = 'تسميع صوتي';
+  if (manual === 'limit') {
+    // كثرة الأخطاء: يتوقف التسميع ويُعرض ما أُخطئ فيه مع زر للإعادة
+    $('#rcState').textContent = 'توقف التسميع لكثرة الأخطاء';
+    $('#rcMsg').innerHTML = `عدد الأخطاء: ${AR(nErr)}<br><span style="font-family:var(--q);font-size:20px">${errs.map(esc).join('، ')}</span><br>راجع المقطع ثم أعد المحاولة.`;
+    $('#rcHeard').textContent = '';
+    const g = $('#rcGo'); g.textContent = 'إعادة التسميع'; g.hidden = false; g.onclick = startRecite;
+    $('#rcStop').textContent = 'إغلاق';
+    $('#rcStop').onclick = () => { panel.classList.remove('on'); $('#rcStop').textContent = 'إنهاء'; $('#rcStop').onclick = () => finishRecite(true); };
+    return;
+  }
   if (manual && got < total) { panel.classList.remove('on'); return; }
   // تسميع كامل: الآيات اللي قريتها صح تنقص من سجل الأخطاء
   for (const g of new Set(W.map(w => w.g))) if (!errG.has(g) && S.errs[g]) { S.errs[g].n--; if (S.errs[g].n <= 0) delete S.errs[g]; }
