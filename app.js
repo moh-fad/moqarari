@@ -22,6 +22,7 @@ const nameOf = s => isEn() ? Q.namesEn[s - 1] : Q.names[s - 1];
 const ICONS = {
   flame: '<path d="M12 3c.6 3.2 4.5 5.2 4.5 9.6a4.5 4.5 0 0 1-9 0c0-2.1 1-3.5 2.2-4.6.1 1.7.8 2.8 1.8 3.3.4-2.8-.4-5.6.5-8.3z"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   medal: '<circle cx="12" cy="15" r="5"/><path d="M8.5 11 6 3h4l2 5 2-5h4l-2.5 8"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M9 17h6"/>',
   leaf: '<path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"/><path d="M5 19 13 11"/>',
@@ -171,6 +172,7 @@ function idsTxt(ids) {
   const sep = isEn() ? ', ' : '، ';
   return s.length > 4 ? `${s[0]}${sep}${s[1]} … ${s[s.length - 1]}` : s.join(sep);
 }
+const segIds = r => { const o = []; for (let g = r.from; g <= r.to; g++) o.push(g); return o; };
 const wOf = ids => ids.reduce((a, g) => a + WT[g], 0);
 function idsMeta(ids) {
   const n = ids.length, pg = wOf(ids) / AVG_PAGE;
@@ -233,6 +235,14 @@ function schedule(c, p) {
     } else if (e.r) { if (from === null) from = e.r[0]; to = e.r[1]; }
   }
   for (const e of sch) if (e.r) e.ids = idsOf(p, e.r);
+  // مراجعة مع الحفظ الجديد: جزء أو سور محددة تُقسَّم على أيام الحفظ
+  if (p.rv) {
+    const rs = []; for (let g = p.rv.from; g <= p.rv.to; g++) rs.push(g);
+    // مثل الحفظ الجديد: ما بقي من المراجعة يُوزَّع على أيام الحفظ القادمة
+    const lg = p.rvlog || {}, fut = sch.filter(e => isMemo(e.d) && !lg[e.k] && e.k >= T), ch = split(rs, p.rvi || 0, rs.length - 1, fut.length);
+    for (const e of sch) if (lg[e.k]) { e.rv = rs.slice(lg[e.k][0], lg[e.k][1] + 1); e.rvDone = true; }
+    fut.forEach((e, i) => { if (ch[i]) e.rv = rs.slice(ch[i][0], ch[i][1] + 1); e.rvR = ch[i]; });
+  }
   return sch;
 }
 
@@ -258,7 +268,7 @@ function reviewToday() {
   for (let i = start; i < old.length && w < target; i++) { if (ids.length && old[i] !== ids[ids.length - 1] + 1 && w > target / 2) break; ids.push(old[i]); w += WT[old[i]]; }
   return { done: false, ids, next: (start + ids.length) % old.length };
 }
-const active = k => !!(S.act[k] || S.rev.log[k] || Object.values(S.plans).some(p => p.log[k]));
+const active = k => !!(S.act[k] || S.rev.log[k] || Object.values(S.plans).some(p => p.log[k] || (p.rvlog && p.rvlog[k])));
 function streak() {
   let d = today(), n = 0;
   if (!active(iso(d))) d = add(d, -1);
@@ -319,8 +329,11 @@ function go(tab) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   if (tab !== 'read') stopRecite();
   if (tab !== 'cmp') cmpAbort();
-  render(); window.scrollTo(0, 0);
+  render(); animIn(); window.scrollTo(0, 0);
 }
+// حركة دخول الشاشة عند التنقّل فقط، لا عند كل تحديث
+let animT = 0;
+function animIn() { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); clearTimeout(animT); animT = setTimeout(() => view.classList.remove('enter'), 700); }
 function render() {
   queueMicrotask(() => trNode(document.body));
   const t = today(), u = me();
@@ -481,7 +494,7 @@ function vToday() {
   const upcoming = sch.filter(e => e.k > T).slice(0, 5);
   const stars = sch.filter(e => e.type === 'done').length;
   const kidStars = S.kids ? `<div class="card kstars"><b>نجومك هذا الشهر</b><div>${stars ? ic('star', 'st2').repeat(Math.min(stars, 30)) : '<span class="note">احفظ وردك لتحصل على أول نجمة</span>'}</div></div>` : '';
-  view.innerHTML = top + main + kidStars + `
+  view.innerHTML = top + main + rvCard(cur) + kidStars + `
     <div class="card"><div class="row" style="justify-content:space-between"><b>مقرر ${esc(c.name)}</b><span class="note">${esc(idsTxt(seq))}</span></div>
       <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
       <div class="stats"><div><b>${AR(pct)}٪</b><span>المنجَز</span></div><div><b>${AR(left)}</b><span>آية متبقية</span></div><div><b>${AR(memoLeft)}</b><span>يوم حفظ متبقٍّ</span></div></div>
@@ -490,9 +503,18 @@ function vToday() {
     <div class="row" style="justify-content:space-between;align-items:baseline;margin-top:22px"><h2 style="margin:0">${S.kids ? 'جدولي' : 'الأيام القادمة'}</h2><button class="btn sm pri" data-go="plan">الجدول كاملًا</button></div>
     ${upcoming.length && !S.kids ? `<p class="note">اضغط على أي يوم لعرض آياته.</p><div class="card"><ul class="days">${upcoming.map(dayRow).join('')}</ul></div>` : ''}`;
   bindDays(sch); bindExtra();
+  const rvd = $('#rvDone'); if (rvd) rvd.onclick = () => { p.rvlog = p.rvlog || {}; p.rvlog[T] = cur.rvR; p.rvi = cur.rvR[1] + 1; save(); toast('بارك الله فيك'); render(); setTimeout(checkBadges, 2700); };
+  const rvu = $('#rvUndo'); if (rvu) rvu.onclick = () => { p.rvi = p.rvlog[T][0]; delete p.rvlog[T]; save(); render(); };
   const done = $('#done'); if (done) done.onclick = () => markDone(p, cur.r[1]);
   const dp = $('#donePart'); if (dp) dp.onclick = () => markDone(p, +$('#upto').value);
   const un = $('#undo'); if (un) un.onclick = () => { p.i = p.log[T][0]; delete p.log[T]; save(); render(); };
+}
+function rvCard(e) {
+  if (!e || !e.rv) return '';
+  return e.rvDone
+    ? `<div class="card rev"><span class="row" style="justify-content:space-between"><b>${ic('check')} أتممت مراجعة اليوم</b><button class="btn sm" id="rvUndo">تراجع</button></span><p class="note" style="margin:4px 0 0">${esc(idsTxt(e.rv))}</p></div>`
+    : `<div class="card rev"><span class="tag">مراجعة اليوم</span><div class="portion-s">${esc(idsTxt(e.rv))}</div><p class="note">${idsMeta(e.rv)}</p>
+      <div class="row">${act('عرض الآيات', e.rv, 'مراجعة اليوم: ' + idsTxt(e.rv))}${act('اختبار', e.rv, 'مراجعة اليوم', { quiz: true })}${act('تسميع صوتي', e.rv, 'مراجعة اليوم', { recite: true })}<button class="btn pri" id="rvDone">تمّت المراجعة</button></div></div>`;
 }
 function extraCards() {
   let h = '';
@@ -524,13 +546,14 @@ function dayRow(e) {
   else if (e.type === 'done') what = esc(idsTxt(e.ids)), st = '<span class="st done">حُفظ</span>';
   else if (e.type === 'miss') what = '<span class="note">لم يُسجَّل حفظ</span>', st = '<span class="st miss">فات</span>';
   else what = e.ids ? esc(idsTxt(e.ids)) : '<span class="note">مراجعة</span>', st = e.today ? '<span class="st now">اليوم</span>' : '';
-  const open = e.ids ? ` data-day="${e.k}" role="button" tabindex="0"` : '';
-  return `<li class="${e.today ? 'today' : ''} ${e.type} ${e.ids ? 'tap' : ''}"${open}>${lab}<div class="what">${what}</div>${st}</li>`;
+  if (e.rv) what += `<small class="rvl ${e.rvDone ? 'ok' : ''}">${e.rvDone ? ic('check') + ' ' : ''}مراجعة: ${esc(idsTxt(e.rv))}</small>`;
+  const has = e.ids || e.rv, open = has ? ` data-day="${e.k}" role="button" tabindex="0"` : '';
+  return `<li class="${e.today ? 'today' : ''} ${e.type} ${has ? 'tap' : ''}"${open}>${lab}<div class="what">${what}</div>${st}</li>`;
 }
 function bindDays(sch) {
   view.querySelectorAll('[data-day]').forEach(li => {
     const e = sch.find(x => x.k === li.dataset.day);
-    const openIt = () => openReader(e.ids, `${e.type === 'lesson' ? 'تسميع' : 'ورد'} ${dayLong(e.d)}: ${idsTxt(e.ids)}`);
+    const openIt = () => e.ids ? openReader(e.ids, `${e.type === 'lesson' ? 'تسميع' : 'ورد'} ${dayLong(e.d)}: ${idsTxt(e.ids)}`) : openReader(e.rv, `مراجعة ${dayLong(e.d)}: ${idsTxt(e.rv)}`);
     li.onclick = openIt;
     li.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openIt(); } };
   });
@@ -545,7 +568,7 @@ function vPlan() {
   view.innerHTML = `<button class="btn sm back" data-back>→ رجوع</button>
     <div class="seg" style="margin-bottom:12px"><button data-w="cur" class="${planWhich === 'cur' ? 'on' : ''}">هذا الشهر</button><button data-w="next" class="${planWhich === 'next' ? 'on' : ''}">الشهر القادم</button></div>
     <h1>مقرر ${esc(c.name)}</h1>
-    <p class="sub">من ${dayLong(c.start)} (أول درس) إلى ${dayLong(c.end)} (آخر درس)، ${AR(memo)} يوم حفظ${p ? '<br>' + esc(idsTxt(seqOf(p))) + (p.dir === 'rev' ? ' (من الآخر إلى الأول)' : '') : ''}</p>
+    <p class="sub">من ${dayLong(c.start)} (أول درس) إلى ${dayLong(c.end)} (آخر درس)، ${AR(memo)} يوم حفظ${p ? '<br>' + esc(idsTxt(seqOf(p))) + (p.dir === 'rev' ? ' (من الآخر إلى الأول)' : '') : ''}${p && p.rv ? `<br>مراجعة: ${esc(idsTxt(segIds(p.rv)))}` : ''}</p>
     ${p ? '<p class="note">اضغط على أي يوم لعرض آياته. وإذا فاتك يوم، يُوزَّع الباقي تلقائيًا على الأيام القادمة.</p>' : ''}
     ${p ? `<div class="card"><ul class="days">${sch.map(dayRow).join('')}</ul></div>` : `<div class="card empty"><p>لا يوجد مقرّر لهذا الشهر.</p><button class="btn pri" id="goSetup">إدخال المقرّر</button></div>`}`;
   view.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { planWhich = b.dataset.w; render(); });
@@ -628,6 +651,7 @@ function juzOpts(sel) { let h = ''; for (let j = 1; j <= 30; j++) h += `<option 
 function vSetup() {
   const c = setupWhich === 'cur' ? curCycle() : nextCycle(), p = planOf(c);
   const P = p ? { from: p.from, to: p.to, dir: p.dir } : { from: G(78, 1), to: G(80, Q.counts[79]), dir: 'fwd' };
+  const RV = p && p.rv ? { on: true, from: p.rv.from, to: p.rv.to, k: p.rv.k || 'j' } : { on: false, from: juzRange(29)[0], to: juzRange(29)[1], k: 'j' };
   view.innerHTML = `
     <div class="seg" style="margin-bottom:12px"><button data-w="cur" class="${setupWhich === 'cur' ? 'on' : ''}">مقرّر هذا الشهر</button><button data-w="next" class="${setupWhich === 'next' ? 'on' : ''}">الشهر القادم</button></div>
     <h1>مقرر ${esc(c.name)}</h1>
@@ -640,6 +664,16 @@ function vSetup() {
       <div class="seg"><button data-dir="fwd" class="${P.dir !== 'rev' ? 'on' : ''}">من الأول إلى الآخر</button><button data-dir="rev" class="${P.dir === 'rev' ? 'on' : ''}">من الآخر إلى الأول</button></div>
       <p class="note">«من الآخر إلى الأول» مثل جزء عمّ: يبدأ الحفظ بآخر سورة صعودًا.</p>
       <div class="preview" id="pv"></div>
+    </div>
+    <h2>المراجعة مع الحفظ الجديد</h2>
+    <div class="card">
+      <p class="note" style="margin-top:0">إن كان في الحلقة مراجعة لجزء أو سور سابقة مع الحفظ الجديد، فأدخلها هنا لتُقسَّم على أيام الحفظ.</p>
+      <div class="seg"><button data-rvm="0" class="${RV.on ? '' : 'on'}">بدون مراجعة</button><button data-rvm="1" class="${RV.on ? 'on' : ''}">مع مراجعة</button></div>
+      <div id="rvBox" ${RV.on ? '' : 'hidden'}>
+        <div class="seg" style="margin-top:10px"><button data-rvk="j" class="${RV.k === 'j' ? 'on' : ''}">بالأجزاء</button><button data-rvk="s" class="${RV.k === 's' ? 'on' : ''}">بالسور</button></div>
+        <div id="rvInp"></div>
+        <div class="preview" id="rvPv"></div>
+      </div>
       <div class="row" style="margin-top:12px"><button class="btn pri" id="savePlan">احفظ المقرّر</button>${p ? '<button class="btn" id="delPlan">حذف المقرّر</button>' : ''}</div>
     </div>`;
   const drawInp = () => {
@@ -678,6 +712,28 @@ function vSetup() {
     $('#pv').innerHTML = `<b>${esc(idsTxt(seq))}</b><br>${AR(seq.length)} آية، تقريباً ${AR(pg.toFixed(1))} صفحة<br>${AR(memo)} يوم حفظ ⇐ تقريباً <b>${AR((pg / Math.max(1, memo)).toFixed(2))} صفحة</b> باليوم (${AR((seq.length / Math.max(1, memo)).toFixed(1))} آية)${first ? `<br>أول ورد: ${esc(idsTxt(idsOf(r, first)))}` : ''}`;
   };
   drawInp();
+  const rvRead = () => {
+    let a, b;
+    if (RV.k === 'j') { const x = +$('#rja').value, y = +$('#rjb').value; a = juzRange(Math.min(x, y))[0]; b = juzRange(Math.max(x, y))[1]; }
+    else { const x = +$('#rsa').value, y = +$('#rsb').value; a = G(Math.min(x, y), 1); b = G(Math.max(x, y), Q.counts[Math.max(x, y) - 1]); }
+    RV.from = a; RV.to = b;
+  };
+  const rvPv = () => {
+    rvRead();
+    const ids = []; for (let g = RV.from; g <= RV.to; g++) ids.push(g);
+    const Tk = iso(today()), memo = Math.max(1, c.days.filter(d => isMemo(d) && iso(d) >= Tk).length), pg = wOf(ids) / AVG_PAGE;
+    $('#rvPv').innerHTML = `<b>${esc(idsTxt(ids))}</b><br>${AR(pg.toFixed(1))} صفحة على ${AR(memo)} يوم حفظ ⇐ تقريبًا <b>${AR((pg / memo).toFixed(2))} صفحة</b> مراجعة يوميًا`;
+  };
+  const drawRv = () => {
+    $('#rvInp').innerHTML = RV.k === 'j'
+      ? `<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label class="f" for="rja">من جزء</label><select id="rja">${juzOpts(juzOf(RV.from))}</select></div><div><label class="f" for="rjb">إلى جزء</label><select id="rjb">${juzOpts(juzOf(RV.to))}</select></div></div>`
+      : `<div class="grid2" style="grid-template-columns:1fr 1fr"><div><label class="f" for="rsa">من سورة</label><select id="rsa">${surahOpts(SA(RV.from)[0])}</select></div><div><label class="f" for="rsb">إلى سورة</label><select id="rsb">${surahOpts(SA(RV.to)[0])}</select></div></div>`;
+    $('#rvInp').querySelectorAll('select').forEach(x => x.onchange = rvPv);
+    rvPv();
+  };
+  drawRv();
+  view.querySelectorAll('[data-rvm]').forEach(b => b.onclick = () => { RV.on = b.dataset.rvm === '1'; $('#rvBox').hidden = !RV.on; view.querySelectorAll('[data-rvm]').forEach(x => x.classList.toggle('on', x === b)); });
+  view.querySelectorAll('[data-rvk]').forEach(b => b.onclick = () => { rvRead(); RV.k = b.dataset.rvk; view.querySelectorAll('[data-rvk]').forEach(x => x.classList.toggle('on', x === b)); drawRv(); });
   view.querySelectorAll('[data-sm]').forEach(b => b.onclick = () => { const r = read(); P.from = r.from; P.to = r.to; setupMode = b.dataset.sm; view.querySelectorAll('[data-sm]').forEach(x => x.classList.toggle('on', x === b)); drawInp(); });
   view.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => { P.dir = b.dataset.dir; view.querySelectorAll('[data-dir]').forEach(x => x.classList.toggle('on', x === b)); pv(); });
   $('#savePlan').onclick = () => {
@@ -685,6 +741,9 @@ function vSetup() {
     const same = p && p.from === r.from && p.to === r.to && p.dir === r.dir;
     if (p && !same && p.dir === 'fwd' && r.dir === 'fwd' && p.from === r.from && p.i <= r.to - r.from + 1) p.to = r.to;
     else if (!same) S.plans[c.key] = { from: r.from, to: r.to, dir: r.dir, i: 0, log: {}, v: 2 };
+    const np = S.plans[c.key];
+    if (RV.on) { rvRead(); if (!np.rv || np.rv.from !== RV.from || np.rv.to !== RV.to) { np.rvlog = {}; np.rvi = 0; } np.rv = { from: RV.from, to: RV.to, k: RV.k }; }
+    else { delete np.rv; delete np.rvlog; delete np.rvi; }
     save(); toast('حُفظ المقرّر'); go(setupWhich === 'cur' ? 'today' : 'plan');
   };
   const del = $('#delPlan'); if (del) del.onclick = () => { if (del.dataset.sure) { delete S.plans[c.key]; save(); render(); } else { del.dataset.sure = 1; del.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; } };
@@ -1158,7 +1217,7 @@ function vMove() {
 
 /* ============ المصحف (المقرر نفسه) ============ */
 const R = { ids: [], set: new Set(), title: '', mode: 'page', hide: 'none', all: true };
-function planSet() { const set = new Set(); for (const c of [curCycle(), nextCycle()]) { const p = planOf(c); if (p) for (const g of seqOf(p)) set.add(g); } return set; }
+function planSet() { const set = new Set(); for (const c of [curCycle(), nextCycle()]) { const p = planOf(c); if (p) { for (const g of seqOf(p)) set.add(g); if (p.rv) for (let g = p.rv.from; g <= p.rv.to; g++) set.add(g); } } return set; }
 function openReader(ids, title) {
   // المصحف بيعرض بس آيات المقرّر الشهري
   const ps = planSet(), keep = ids.filter(g => ps.has(g));
