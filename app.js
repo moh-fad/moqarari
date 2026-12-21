@@ -95,6 +95,9 @@ function loadS() {
     for (const k in p.log) p.log[k] = [p.log[k][0] - p.from, p.log[k][1] - p.from];
     delete p.prog; p.v = 2;
   }
+  // المراجعة صارت مستقلة عن الحفظ الجديد
+  S.rvp = S.rvp || {};
+  for (const [k, p] of Object.entries(S.plans)) if (p.rv) { if (!S.rvp[k]) S.rvp[k] = { from: p.rv.from, to: p.rv.to, k: p.rv.k || 'j', i: p.rvi || 0, log: p.rvlog || {} }; delete p.rv; delete p.rvi; delete p.rvlog; }
   applyTheme();
 }
 const save = () => { if (U.cur) lsSet('miqrari.u.' + U.cur, JSON.stringify(S)); };
@@ -142,6 +145,7 @@ function cycleIn(d) {
 function curCycle() { const t = today(), c = cycleIn(t); return t <= c.end ? c : cycleIn(add(c.mEnd, 1)); }
 const nextCycle = () => cycleIn(add(curCycle().mEnd, 1));
 const planOf = c => S.plans[c.key];
+const revOf = c => S.rvp && S.rvp[c.key];
 
 /* ============ ترتيب الحفظ ============ */
 // ترتيب آيات المقرر: من الأول إلى الآخر، أو من آخر سورة لأولها (مثل جزء عمّ) والآيات داخل كل سورة بالترتيب
@@ -235,15 +239,23 @@ function schedule(c, p) {
     } else if (e.r) { if (from === null) from = e.r[0]; to = e.r[1]; }
   }
   for (const e of sch) if (e.r) e.ids = idsOf(p, e.r);
-  // مراجعة مع الحفظ الجديد: جزء أو سور محددة تُقسَّم على أيام الحفظ
-  if (p.rv) {
-    const rs = []; for (let g = p.rv.from; g <= p.rv.to; g++) rs.push(g);
-    // مثل الحفظ الجديد: ما بقي من المراجعة يُوزَّع على أيام الحفظ القادمة
-    const lg = p.rvlog || {}, fut = sch.filter(e => isMemo(e.d) && !lg[e.k] && e.k >= T), ch = split(rs, p.rvi || 0, rs.length - 1, fut.length);
-    for (const e of sch) if (lg[e.k]) { e.rv = rs.slice(lg[e.k][0], lg[e.k][1] + 1); e.rvDone = true; }
-    fut.forEach((e, i) => { if (ch[i]) e.rv = rs.slice(ch[i][0], ch[i][1] + 1); e.rvR = ch[i]; });
-  }
+  addRev(c, sch);
   return sch;
+}
+// المراجعة: جزء أو سور سابقة، وما بقي منها يُوزَّع على أيام الحفظ القادمة مثل الحفظ الجديد
+function addRev(c, sch) {
+  const rp = revOf(c); if (!rp) return sch;
+  const T = iso(today()), rs = segIds(rp), lg = rp.log || {};
+  const fut = sch.filter(e => isMemo(e.d) && !lg[e.k] && e.k >= T), ch = split(rs, rp.i || 0, rs.length - 1, fut.length);
+  for (const e of sch) if (lg[e.k]) { e.rv = rs.slice(lg[e.k][0], lg[e.k][1] + 1); e.rvDone = true; }
+  fut.forEach((e, i) => { if (ch[i]) e.rv = rs.slice(ch[i][0], ch[i][1] + 1); e.rvR = ch[i]; });
+  return sch;
+}
+// أيام الشهر عند وجود مراجعة دون حفظ جديد
+function daysOf(c) {
+  const p = planOf(c); if (p) return schedule(c, p);
+  const T = iso(today());
+  return addRev(c, c.days.map(d => { const k = iso(d); return { d, k, today: k === T, type: isLesson(d) ? 'lesson' : isRest(d) ? 'rest' : k < T ? 'past' : 'todo' }; }));
 }
 
 /* ============ المحفوظات والمراجعة والسلسلة ============ */
@@ -268,7 +280,7 @@ function reviewToday() {
   for (let i = start; i < old.length && w < target; i++) { if (ids.length && old[i] !== ids[ids.length - 1] + 1 && w > target / 2) break; ids.push(old[i]); w += WT[old[i]]; }
   return { done: false, ids, next: (start + ids.length) % old.length };
 }
-const active = k => !!(S.act[k] || S.rev.log[k] || Object.values(S.plans).some(p => p.log[k] || (p.rvlog && p.rvlog[k])));
+const active = k => !!(S.act[k] || S.rev.log[k] || Object.values(S.plans).some(p => p.log[k]) || Object.values(S.rvp || {}).some(r => r.log && r.log[k]));
 function streak() {
   let d = today(), n = 0;
   if (!active(iso(d))) d = add(d, -1);
@@ -447,11 +459,12 @@ function vToday() {
   const st = streak();
   const top = `<div class="streak"><span>${ic('flame', 'fl')} ${st ? `السلسلة: <b>${AR(st)}</b> ${dayWord(st)}` : 'ابدأ سلسلتك اليوم'}</span>${S.best > st ? `<span class="note">أطول سلسلة: ${AR(S.best)}</span>` : ''}</div>`;
   if (!p) {
+    const rt = revOf(c) ? daysOf(c).find(e => e.today) : null;
     view.innerHTML = top + `<div class="card hero"><span class="tag">مقرر ${esc(c.name)}</span><h1>لم يُدخَل مقرّر هذا الشهر</h1>
       <p class="sub">${t < c.start ? 'يبدأ' : 'بدأ'} المقرّر ${dayLong(c.start)} وينتهي ${dayLong(c.end)}.</p>
-      <button class="btn big" id="goSetup">إدخال المقرّر</button></div>` + extraCards();
-    $('#goSetup').onclick = () => go('setup');
-    bindExtra();
+      <button class="btn big" id="goSetup">إدخال المقرّر</button></div>` + rvCard(rt) + extraCards();
+    $('#goSetup').onclick = () => { setupTab = 'new'; go('setup'); };
+    bindExtra(); bindRv(c, rt);
     return;
   }
   const seq = seqOf(p), n = seq.length;
@@ -503,11 +516,15 @@ function vToday() {
     <div class="row" style="justify-content:space-between;align-items:baseline;margin-top:22px"><h2 style="margin:0">${S.kids ? 'جدولي' : 'الأيام القادمة'}</h2><button class="btn sm pri" data-go="plan">الجدول كاملًا</button></div>
     ${upcoming.length && !S.kids ? `<p class="note">اضغط على أي يوم لعرض آياته.</p><div class="card"><ul class="days">${upcoming.map(dayRow).join('')}</ul></div>` : ''}`;
   bindDays(sch); bindExtra();
-  const rvd = $('#rvDone'); if (rvd) rvd.onclick = () => { p.rvlog = p.rvlog || {}; p.rvlog[T] = cur.rvR; p.rvi = cur.rvR[1] + 1; save(); toast('بارك الله فيك'); render(); setTimeout(checkBadges, 2700); };
-  const rvu = $('#rvUndo'); if (rvu) rvu.onclick = () => { p.rvi = p.rvlog[T][0]; delete p.rvlog[T]; save(); render(); };
+  bindRv(c, cur);
   const done = $('#done'); if (done) done.onclick = () => markDone(p, cur.r[1]);
   const dp = $('#donePart'); if (dp) dp.onclick = () => markDone(p, +$('#upto').value);
   const un = $('#undo'); if (un) un.onclick = () => { p.i = p.log[T][0]; delete p.log[T]; save(); render(); };
+}
+function bindRv(c, e) {
+  const rp = revOf(c), T = iso(today());
+  const rvd = $('#rvDone'); if (rvd) rvd.onclick = () => { rp.log = rp.log || {}; rp.log[T] = e.rvR; rp.i = e.rvR[1] + 1; save(); toast('بارك الله فيك'); render(); setTimeout(checkBadges, 2700); };
+  const rvu = $('#rvUndo'); if (rvu) rvu.onclick = () => { rp.i = rp.log[T][0]; delete rp.log[T]; save(); render(); };
 }
 function rvCard(e) {
   if (!e || !e.rv) return '';
@@ -544,6 +561,7 @@ function dayRow(e) {
   if (e.type === 'lesson') what = e.last ? 'آخر درس: تسميع المقرّر كاملًا' : e.ids ? 'درس: تسميع ' + esc(idsTxt(e.ids)) : 'درس: مراجعة وتسميع', st = '<span class="st lesson">درس</span>';
   else if (e.type === 'rest') what = '<span class="note">راحة</span>';
   else if (e.type === 'done') what = esc(idsTxt(e.ids)), st = '<span class="st done">حُفظ</span>';
+  else if (e.type === 'past') what = '';
   else if (e.type === 'miss') what = '<span class="note">لم يُسجَّل حفظ</span>', st = '<span class="st miss">فات</span>';
   else what = e.ids ? esc(idsTxt(e.ids)) : '<span class="note">مراجعة</span>', st = e.today ? '<span class="st now">اليوم</span>' : '';
   if (e.rv) what += `<small class="rvl ${e.rvDone ? 'ok' : ''}">${e.rvDone ? ic('check') + ' ' : ''}مراجعة: ${esc(idsTxt(e.rv))}</small>`;
@@ -563,16 +581,16 @@ function bindDays(sch) {
 let planWhich = 'cur';
 function vPlan() {
   const c = planWhich === 'cur' ? curCycle() : nextCycle(), p = planOf(c);
-  const sch = p ? schedule(c, p) : null;
+  const rp = revOf(c), sch = p || rp ? daysOf(c) : null;
   const memo = c.days.filter(isMemo).length;
   view.innerHTML = `<button class="btn sm back" data-back>→ رجوع</button>
     <div class="seg" style="margin-bottom:12px"><button data-w="cur" class="${planWhich === 'cur' ? 'on' : ''}">هذا الشهر</button><button data-w="next" class="${planWhich === 'next' ? 'on' : ''}">الشهر القادم</button></div>
     <h1>مقرر ${esc(c.name)}</h1>
-    <p class="sub">من ${dayLong(c.start)} (أول درس) إلى ${dayLong(c.end)} (آخر درس)، ${AR(memo)} يوم حفظ${p ? '<br>' + esc(idsTxt(seqOf(p))) + (p.dir === 'rev' ? ' (من الآخر إلى الأول)' : '') : ''}${p && p.rv ? `<br>مراجعة: ${esc(idsTxt(segIds(p.rv)))}` : ''}</p>
-    ${p ? '<p class="note">اضغط على أي يوم لعرض آياته. وإذا فاتك يوم، يُوزَّع الباقي تلقائيًا على الأيام القادمة.</p>' : ''}
-    ${p ? `<div class="card"><ul class="days">${sch.map(dayRow).join('')}</ul></div>` : `<div class="card empty"><p>لا يوجد مقرّر لهذا الشهر.</p><button class="btn pri" id="goSetup">إدخال المقرّر</button></div>`}`;
+    <p class="sub">من ${dayLong(c.start)} (أول درس) إلى ${dayLong(c.end)} (آخر درس)، ${AR(memo)} يوم حفظ${p ? '<br>' + esc(idsTxt(seqOf(p))) + (p.dir === 'rev' ? ' (من الآخر إلى الأول)' : '') : ''}${rp ? `<br>مراجعة: ${esc(idsTxt(segIds(rp)))}` : ''}</p>
+    ${sch ? '<p class="note">اضغط على أي يوم لعرض آياته. وإذا فاتك يوم، يُوزَّع الباقي تلقائيًا على الأيام القادمة.</p>' : ''}
+    ${sch ? `<div class="card"><ul class="days">${sch.map(dayRow).join('')}</ul></div>` : `<div class="card empty"><p>لا يوجد مقرّر لهذا الشهر.</p><button class="btn pri" id="goSetup">إدخال المقرّر</button></div>`}`;
   view.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { planWhich = b.dataset.w; render(); });
-  const gs = $('#goSetup'); if (gs) gs.onclick = () => { setupWhich = planWhich; go('setup'); };
+  const gs = $('#goSetup'); if (gs) gs.onclick = () => { setupWhich = planWhich; setupTab = 'new'; go('setup'); };
   if (sch) bindDays(sch);
 }
 
@@ -645,18 +663,20 @@ function vStats() {
 }
 
 /* ============ المقرر والإعدادات ============ */
-let setupWhich = 'cur', setupMode = 's';
+let setupWhich = 'cur', setupMode = 's', setupTab = 'new';
 function surahOpts(sel) { return Q.names.map((n, i) => `<option value="${i + 1}" ${i + 1 === sel ? 'selected' : ''}>${AR(i + 1)}. ${esc(nameOf(i + 1))}</option>`).join(''); }
 function juzOpts(sel) { let h = ''; for (let j = 1; j <= 30; j++) h += `<option value="${j}" ${j === sel ? 'selected' : ''}>الجزء ${AR(j)}</option>`; return h; }
 function vSetup() {
   const c = setupWhich === 'cur' ? curCycle() : nextCycle(), p = planOf(c);
   const P = p ? { from: p.from, to: p.to, dir: p.dir } : { from: G(78, 1), to: G(80, Q.counts[79]), dir: 'fwd' };
-  const RV = p && p.rv ? { on: true, from: p.rv.from, to: p.rv.to, k: p.rv.k || 'j' } : { on: false, from: juzRange(29)[0], to: juzRange(29)[1], k: 'j' };
+  const rp = revOf(c), RV = rp ? { from: rp.from, to: rp.to, k: rp.k || 'j' } : { from: juzRange(29)[0], to: juzRange(29)[1], k: 'j' };
   view.innerHTML = `
     <div class="seg" style="margin-bottom:12px"><button data-w="cur" class="${setupWhich === 'cur' ? 'on' : ''}">مقرّر هذا الشهر</button><button data-w="next" class="${setupWhich === 'next' ? 'on' : ''}">الشهر القادم</button></div>
     <h1>مقرر ${esc(c.name)}</h1>
     <p class="sub">أول درس ${dayLong(c.start)}، وآخر درس ${dayLong(c.end)}</p>
-    <div class="card">
+    <div class="seg stab"><button data-st="new" class="${setupTab === 'new' ? 'on' : ''}">الحفظ الجديد${p ? ' ' + ic('check') : ''}</button><button data-st="rev" class="${setupTab === 'rev' ? 'on' : ''}">المراجعة${rp ? ' ' + ic('check') : ''}</button></div>
+    ${setupTab === 'new' ? `<div class="card">
+      <h2 style="margin-top:0">الحفظ الجديد</h2>
       <label class="f">أدخل المقرّر حسب</label>
       <div class="seg"><button data-sm="s" class="${setupMode === 's' ? 'on' : ''}">السور</button><button data-sm="p" class="${setupMode === 'p' ? 'on' : ''}">الصفحات</button><button data-sm="j" class="${setupMode === 'j' ? 'on' : ''}">الأجزاء</button></div>
       <div id="inp"></div>
@@ -664,18 +684,19 @@ function vSetup() {
       <div class="seg"><button data-dir="fwd" class="${P.dir !== 'rev' ? 'on' : ''}">من الأول إلى الآخر</button><button data-dir="rev" class="${P.dir === 'rev' ? 'on' : ''}">من الآخر إلى الأول</button></div>
       <p class="note">«من الآخر إلى الأول» مثل جزء عمّ: يبدأ الحفظ بآخر سورة صعودًا.</p>
       <div class="preview" id="pv"></div>
-    </div>
-    <h2>المراجعة مع الحفظ الجديد</h2>
-    <div class="card">
-      <p class="note" style="margin-top:0">إن كان في الحلقة مراجعة لجزء أو سور سابقة مع الحفظ الجديد، فأدخلها هنا لتُقسَّم على أيام الحفظ.</p>
-      <div class="seg"><button data-rvm="0" class="${RV.on ? '' : 'on'}">بدون مراجعة</button><button data-rvm="1" class="${RV.on ? 'on' : ''}">مع مراجعة</button></div>
-      <div id="rvBox" ${RV.on ? '' : 'hidden'}>
-        <div class="seg" style="margin-top:10px"><button data-rvk="j" class="${RV.k === 'j' ? 'on' : ''}">بالأجزاء</button><button data-rvk="s" class="${RV.k === 's' ? 'on' : ''}">بالسور</button></div>
-        <div id="rvInp"></div>
-        <div class="preview" id="rvPv"></div>
-      </div>
-      <div class="row" style="margin-top:12px"><button class="btn pri" id="savePlan">احفظ المقرّر</button>${p ? '<button class="btn" id="delPlan">حذف المقرّر</button>' : ''}</div>
-    </div>`;
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="savePlan">احفظ الحفظ الجديد</button>${p ? '<button class="btn" id="delPlan">حذف</button>' : ''}</div>
+    </div>` : `<div class="card">
+      <h2 style="margin-top:0">المراجعة</h2>
+      <p class="note" style="margin-top:0">جزء أو سور سابقة تراجعها هذا الشهر، تُقسَّم على أيام الحفظ المتبقية، مستقلةً عن الحفظ الجديد.</p>
+      <label class="f">أدخل المراجعة حسب</label>
+      <div class="seg"><button data-rvk="j" class="${RV.k === 'j' ? 'on' : ''}">الأجزاء</button><button data-rvk="s" class="${RV.k === 's' ? 'on' : ''}">السور</button></div>
+      <div id="rvInp"></div>
+      <div class="preview" id="rvPv"></div>
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="saveRev">احفظ المراجعة</button>${rp ? '<button class="btn" id="delRev">حذف</button>' : ''}</div>
+    </div>`}`;
+  view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { setupTab = b.dataset.st; render(); animIn(); });
+  view.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { setupWhich = b.dataset.w; render(); });
+  if (setupTab === 'rev') return setupRev(c, rp, RV);
   const drawInp = () => {
     const [fs, fa] = SA(P.from), [ts, ta] = SA(P.to);
     $('#inp').innerHTML = setupMode === 's' ? `
@@ -712,6 +733,18 @@ function vSetup() {
     $('#pv').innerHTML = `<b>${esc(idsTxt(seq))}</b><br>${AR(seq.length)} آية، تقريباً ${AR(pg.toFixed(1))} صفحة<br>${AR(memo)} يوم حفظ ⇐ تقريباً <b>${AR((pg / Math.max(1, memo)).toFixed(2))} صفحة</b> باليوم (${AR((seq.length / Math.max(1, memo)).toFixed(1))} آية)${first ? `<br>أول ورد: ${esc(idsTxt(idsOf(r, first)))}` : ''}`;
   };
   drawInp();
+  view.querySelectorAll('[data-sm]').forEach(b => b.onclick = () => { const r = read(); P.from = r.from; P.to = r.to; setupMode = b.dataset.sm; view.querySelectorAll('[data-sm]').forEach(x => x.classList.toggle('on', x === b)); drawInp(); });
+  view.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => { P.dir = b.dataset.dir; view.querySelectorAll('[data-dir]').forEach(x => x.classList.toggle('on', x === b)); pv(); });
+  $('#savePlan').onclick = () => {
+    const r = read();
+    const same = p && p.from === r.from && p.to === r.to && p.dir === r.dir;
+    if (p && !same && p.dir === 'fwd' && r.dir === 'fwd' && p.from === r.from && p.i <= r.to - r.from + 1) p.to = r.to;
+    else if (!same) S.plans[c.key] = { from: r.from, to: r.to, dir: r.dir, i: 0, log: {}, v: 2 };
+    save(); toast('حُفظ المقرّر'); go(setupWhich === 'cur' ? 'today' : 'plan');
+  };
+  const del = $('#delPlan'); if (del) del.onclick = () => { if (del.dataset.sure) { delete S.plans[c.key]; save(); render(); } else { del.dataset.sure = 1; del.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; } };
+}
+function setupRev(c, rp, RV) {
   const rvRead = () => {
     let a, b;
     if (RV.k === 'j') { const x = +$('#rja').value, y = +$('#rjb').value; a = juzRange(Math.min(x, y))[0]; b = juzRange(Math.max(x, y))[1]; }
@@ -732,22 +765,16 @@ function vSetup() {
     rvPv();
   };
   drawRv();
-  view.querySelectorAll('[data-rvm]').forEach(b => b.onclick = () => { RV.on = b.dataset.rvm === '1'; $('#rvBox').hidden = !RV.on; view.querySelectorAll('[data-rvm]').forEach(x => x.classList.toggle('on', x === b)); });
   view.querySelectorAll('[data-rvk]').forEach(b => b.onclick = () => { rvRead(); RV.k = b.dataset.rvk; view.querySelectorAll('[data-rvk]').forEach(x => x.classList.toggle('on', x === b)); drawRv(); });
-  view.querySelectorAll('[data-sm]').forEach(b => b.onclick = () => { const r = read(); P.from = r.from; P.to = r.to; setupMode = b.dataset.sm; view.querySelectorAll('[data-sm]').forEach(x => x.classList.toggle('on', x === b)); drawInp(); });
-  view.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => { P.dir = b.dataset.dir; view.querySelectorAll('[data-dir]').forEach(x => x.classList.toggle('on', x === b)); pv(); });
-  $('#savePlan').onclick = () => {
-    const r = read();
-    const same = p && p.from === r.from && p.to === r.to && p.dir === r.dir;
-    if (p && !same && p.dir === 'fwd' && r.dir === 'fwd' && p.from === r.from && p.i <= r.to - r.from + 1) p.to = r.to;
-    else if (!same) S.plans[c.key] = { from: r.from, to: r.to, dir: r.dir, i: 0, log: {}, v: 2 };
-    const np = S.plans[c.key];
-    if (RV.on) { rvRead(); if (!np.rv || np.rv.from !== RV.from || np.rv.to !== RV.to) { np.rvlog = {}; np.rvi = 0; } np.rv = { from: RV.from, to: RV.to, k: RV.k }; }
-    else { delete np.rv; delete np.rvlog; delete np.rvi; }
-    save(); toast('حُفظ المقرّر'); go(setupWhich === 'cur' ? 'today' : 'plan');
+  $('#saveRev').onclick = () => {
+    rvRead();
+    S.rvp = S.rvp || {};
+    const o = S.rvp[c.key];
+    if (!o || o.from !== RV.from || o.to !== RV.to) S.rvp[c.key] = { from: RV.from, to: RV.to, k: RV.k, i: 0, log: {} };
+    else o.k = RV.k;
+    save(); toast('حُفظت المراجعة'); go(setupWhich === 'cur' ? 'today' : 'plan');
   };
-  const del = $('#delPlan'); if (del) del.onclick = () => { if (del.dataset.sure) { delete S.plans[c.key]; save(); render(); } else { del.dataset.sure = 1; del.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; } };
-  view.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { setupWhich = b.dataset.w; render(); });
+  const dr = $('#delRev'); if (dr) dr.onclick = () => { if (dr.dataset.sure) { delete S.rvp[c.key]; save(); render(); } else { dr.dataset.sure = 1; dr.textContent = 'هل أنت متأكد؟ اضغط مرة أخرى'; } };
 }
 
 /* ============ الإعدادات ============ */
@@ -1217,7 +1244,7 @@ function vMove() {
 
 /* ============ المصحف (المقرر نفسه) ============ */
 const R = { ids: [], set: new Set(), title: '', mode: 'page', hide: 'none', all: true };
-function planSet() { const set = new Set(); for (const c of [curCycle(), nextCycle()]) { const p = planOf(c); if (p) { for (const g of seqOf(p)) set.add(g); if (p.rv) for (let g = p.rv.from; g <= p.rv.to; g++) set.add(g); } } return set; }
+function planSet() { const set = new Set(); for (const c of [curCycle(), nextCycle()]) { const p = planOf(c); if (p) for (const g of seqOf(p)) set.add(g); const rp = revOf(c); if (rp) for (let g = rp.from; g <= rp.to; g++) set.add(g); } return set; }
 function openReader(ids, title) {
   // المصحف بيعرض بس آيات المقرّر الشهري
   const ps = planSet(), keep = ids.filter(g => ps.has(g));

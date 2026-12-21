@@ -407,3 +407,5 @@ details[open]>:not(summary){animation:fin .3s ease}
 .rvl{display:block;font-size:13px;color:var(--mute);margin-top:2px}
 .rvl.ok{color:var(--ok)}.rvl .ico{width:14px;height:14px;vertical-align:-2px}
 .card.rev .ico{width:18px;height:18px;vertical-align:-3px;color:var(--ok)}
+.stab{display:flex;margin:4px 0 14px}.stab button{flex:1}
+.stab .ico{width:16px;height:16px;vertical-align:-3px}
