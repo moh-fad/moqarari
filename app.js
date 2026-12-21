@@ -318,6 +318,7 @@ function go(tab) {
   TAB = tab;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   if (tab !== 'read') stopRecite();
+  if (tab !== 'cmp') cmpAbort();
   render(); window.scrollTo(0, 0);
 }
 function render() {
@@ -329,7 +330,7 @@ function render() {
   if ((!u || !u.name || !S.cal) && TAB !== 'move') return vWelcome();
   ACTS = [];
   if (TAB === 'today' || TAB === 'stats') setTimeout(checkBadges, 300);
-  ({ today: vToday, plan: vPlan, read: vRead, stats: vStats, setup: vSetup, users: vUsers, settings: vSettings, quiz: vQuiz, teacher: vTeacher, share: vShare, cert: vCert, move: vMove })[TAB]();
+  ({ today: vToday, plan: vPlan, read: vRead, stats: vStats, setup: vSetup, users: vUsers, settings: vSettings, quiz: vQuiz, teacher: vTeacher, share: vShare, cert: vCert, move: vMove, cmp: () => vCmp() })[TAB]();
 }
 const dayChips = (arr, name, skip = []) => [6, 0, 1, 2, 3, 4, 5].filter(i => !skip.includes(i)).map(i => `<button class="chip ${arr.includes(i) ? 'on' : ''}" data-${name}="${i}">${WD[i]}</button>`).join('');
 // أزرار تفتح آيات معينة في المصحف
@@ -1249,6 +1250,7 @@ function vRead() {
         <button class="btn sm pri" id="qzBtn">اختبار</button>
         <button class="btn sm pri aud recb" id="recBtn">تسميع صوتي</button>
         <button class="btn sm aud" id="playAll">▶ الحصري</button>
+        <button class="btn sm aud" id="cmpBtn">قارن مع الحصري</button>
         <button class="btn sm audl" id="playLinks">▶ الحصري</button>
         <button class="btn sm" id="optBtn" aria-expanded="${R.opt ? 'true' : 'false'}">خيارات</button>
       </div>
@@ -1277,6 +1279,7 @@ function vRead() {
   $('#playAll').onclick = () => play(R.ids);
   $('#playLinks').onclick = () => { R.mode = 'ayah'; render(); toast('اضغط «استمع» بجانب أي آية لتُفتح تلاوة الحصري في المتصفح', 4500); };
   $('#recBtn').onclick = () => RC ? stopRecite() : startRecite();
+  $('#cmpBtn').onclick = () => startCompare(R.ids, (PL && curG()) || (todayE && todayE.ids && R.all ? todayE.ids[0] : R.ids[0]));
   $('#rep').onchange = e => { S.rep = +e.target.value; save(); };
   $('#rate').onchange = e => { S.rate = +e.target.value; audio.playbackRate = S.rate; save(); };
   $('#echo').onchange = e => { S.echo = e.target.checked; save(); };
@@ -1561,11 +1564,414 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { if (b
 $('#who').onclick = () => go('users');
 $('#home').onclick = () => go('today');
 $('#gear').onclick = () => go('settings');
+/* ============ مقارنة التسميع بتلاوة الحصري ============
+   يسجّل المستخدم الآية، ويُحمَّل ملف الحصري للآية نفسها، ثم يُحلَّل الصوتان:
+   المدة، والسرعة في كل مقطع (بمحاذاة DTW على خصائص MFCC)، والوقفات.
+   المقارنة صوتية تقريبية، ولا تحكم على الحروف ولا على أحكام التجويد. */
+const L = (ar, en) => isEn() ? en : ar;
+const CMP_SR = 16000, HOP = 160, WIN = 400, NFFT = 512, NMEL = 24, NCEP = 12;
+let CM = null;
+const cmpAudio = new Audio();
+const REF = new Map();
+const sec = v => AR((Math.round(v * 10) / 10).toFixed(1)).replace('.', isEn() ? '.' : '٫');
+const pct = v => AR(Math.round(v));
+
+function startCompare(ids, g) {
+  if (EMBED) { toast(L('مقارنة التسميع متاحة في نسخة الموقع فقط.', 'Recitation comparison works on the website version only.'), 4000); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) { toast(L('المتصفح لا يدعم التسجيل الصوتي.', 'This browser cannot record audio.'), 4000); return; }
+  if (!ids || !ids.length) return;
+  stopRecite(); stopPlay();
+  CM = { ids: ids.slice(), g: ids.includes(g) ? g : ids[0], phase: 'ready', hide: false, res: null };
+  refLoad(CM.g);
+  go('cmp');
+}
+function cmpAbort() {
+  if (!CM) return;
+  if (CM.rec) recKill(CM.rec), CM.rec = null;
+  cmpAudio.pause();
+  if (CM.phase === 'rec') CM.phase = 'ready';
+}
+
+/* ---------- ملف الحصري ---------- */
+const refUrls = g => { const [s, a] = SA(g), k = pad3(s) + pad3(a); return [`https://cdn.islamic.network/quran/audio/128/ar.husary/${g}.mp3`, `https://verses.quran.com/Husary/mp3/${k}.mp3`, `https://everyayah.com/data/Husary_128kbps/${k}.mp3`]; };
+function refLoad(g) {
+  if (REF.has(g)) return REF.get(g);
+  const p = (async () => {
+    for (const u of refUrls(g)) {
+      try {
+        const r = await fetch(u, { mode: 'cors' });
+        if (!r.ok) continue;
+        const x = await decode16(await r.arrayBuffer());
+        if (x && x.length > CMP_SR * 0.3) return { x, url: u };
+      } catch (e) {}
+    }
+    // إذا منع الخادم تحليل الملف، نكتفي بمدته من مشغّل الصوت
+    for (const u of refUrls(g)) {
+      const dur = await new Promise(res => { const a = new Audio(); a.preload = 'metadata'; const t = setTimeout(() => res(0), 12000); a.onloadedmetadata = () => { clearTimeout(t); res(isFinite(a.duration) ? a.duration : 0); }; a.onerror = () => { clearTimeout(t); res(0); }; a.src = u; });
+      if (dur) return { dur, url: u };
+    }
+    return null;
+  })();
+  REF.set(g, p);
+  p.then(v => { if (!v) REF.delete(g); });
+  return p;
+}
+async function decode16(ab) {
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const oc = new OC(1, 1, CMP_SR);
+  const b = await new Promise((res, rej) => { const pr = oc.decodeAudioData(ab, res, rej); if (pr && pr.catch) pr.catch(rej); });
+  return toMono16(b);
+}
+async function toMono16(b) {
+  if (b.sampleRate === CMP_SR && b.numberOfChannels === 1) return b.getChannelData(0).slice();
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const oc = new OC(1, Math.max(1, Math.ceil(b.duration * CMP_SR)), CMP_SR);
+  const s = oc.createBufferSource(); s.buffer = b; s.connect(oc.destination); s.start(0);
+  const r = await oc.startRendering();
+  return r.getChannelData(0).slice();
+}
+
+/* ---------- التسجيل ---------- */
+async function recStart() {
+  if (!CM || CM.rec) return;
+  CM.res = null; CM.err = '';
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { toast(L('يجب السماح باستخدام الميكروفون', 'Please allow microphone access'), 4000); return; }
+  if (!CM || TAB !== 'cmp') { stream.getTracks().forEach(t => t.stop()); return; }
+  chime(true);
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) {} }
+  const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
+  mute.gain.value = 0;
+  const ref = await Promise.race([refLoad(CM.g), new Promise(r => setTimeout(() => r(null), 50))]);
+  const refDur = ref ? (ref.x ? ref.x.length / CMP_SR : ref.dur) : 0;
+  const rc = { stream, ctx, src, proc, mute, chunks: [], skip: Math.round(ctx.sampleRate * 0.4), t0: performance.now(), floor: 0, nb: 0, speech: false, quiet: 0, max: Math.min(240, Math.max(45, refDur * 3)) };
+  proc.onaudioprocess = e => {
+    if (!CM || CM.rec !== rc) return;
+    let d = e.inputBuffer.getChannelData(0);
+    if (rc.skip > 0) { const k = Math.min(rc.skip, d.length); rc.skip -= k; d = d.subarray(k); if (!d.length) return; } // تجاهل نغمة البدء
+    rc.chunks.push(d.slice());
+    let s = 0; for (let i = 0; i < d.length; i++) s += d[i] * d[i];
+    const db = 10 * Math.log10(s / d.length + 1e-10), dt = d.length / ctx.sampleRate;
+    rc.nb++; rc.floor = rc.nb === 1 ? db : Math.min(rc.floor + 0.02, db < rc.floor ? db : rc.floor + (db - rc.floor) * 0.01);
+    const loud = db > rc.floor + 15 && db > -55;
+    if (loud) { rc.speech = true; rc.quiet = 0; } else if (rc.speech) rc.quiet += dt;
+    const lv = $('#cmLvl'); if (lv) lv.style.width = Math.max(3, Math.min(100, (db + 60) * 2)) + '%';
+    const tm = $('#cmTime'); if (tm) tm.textContent = sec((performance.now() - rc.t0) / 1000);
+    // إيقاف تلقائي بعد سكوت طويل أو مدة كبيرة
+    if ((rc.speech && rc.quiet > 3.5) || (performance.now() - rc.t0) / 1000 > rc.max) recStop();
+  };
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  CM.rec = rc; CM.phase = 'rec';
+  vCmp();
+}
+function recKill(rc) {
+  try { rc.proc.onaudioprocess = null; rc.src.disconnect(); rc.proc.disconnect(); } catch (e) {}
+  try { rc.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { rc.ctx.close(); } catch (e) {}
+}
+async function recStop() {
+  if (!CM || !CM.rec) return;
+  const rc = CM.rec, g = CM.g; CM.rec = null;
+  recKill(rc);
+  setTimeout(() => chime(false), 120);
+  const n = rc.chunks.reduce((a, c) => a + c.length, 0), sr = rc.ctx.sampleRate;
+  CM.phase = 'busy'; vCmp();
+  try {
+    if (n < sr * 0.5) throw new Error('short');
+    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const buf = new OC(1, 1, sr).createBuffer(1, n, sr), ch = buf.getChannelData(0);
+    let o = 0; for (const c of rc.chunks) { ch.set(c, o); o += c.length; }
+    const u = await toMono16(buf);
+    const ref = await refLoad(g);
+    if (!CM || CM.g !== g) return;
+    CM.wav && URL.revokeObjectURL(CM.wav);
+    CM.wav = URL.createObjectURL(wavBlob(u));
+    CM.res = analyze(u, ref, g);
+    CM.phase = 'done';
+    if (CM.res.ok) {
+      S.cmp = S.cmp || {}; S.cmp[g] = Math.max(S.cmp[g] || 0, CM.res.score);
+      S.cmpN = (S.cmpN || 0) + 1; S.act[iso(today())] = 1; save();
+      if (typeof checkBadges === 'function') setTimeout(checkBadges, 400);
+    }
+  } catch (e) {
+    if (!CM) return;
+    CM.phase = 'ready'; CM.err = L('التسجيل قصير جدًا، أعد المحاولة.', 'The recording is too short. Try again.');
+  }
+  if (TAB === 'cmp') vCmp();
+}
+function wavBlob(x) {
+  const b = new ArrayBuffer(44 + x.length * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + x.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, CMP_SR, true); v.setUint32(28, CMP_SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, x.length * 2, true);
+  for (let i = 0; i < x.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i])) * 0x7fff, true);
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+/* ---------- خصائص الصوت ---------- */
+let MEL = null, HANN = null;
+function melInit() {
+  HANN = new Float32Array(WIN); for (let i = 0; i < WIN; i++) HANN[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (WIN - 1));
+  const mel = f => 2595 * Math.log10(1 + f / 700), inv = m => 700 * (Math.pow(10, m / 2595) - 1);
+  const lo = mel(100), hi = mel(7000), pts = [];
+  for (let i = 0; i < NMEL + 2; i++) pts.push(Math.round(inv(lo + (hi - lo) * i / (NMEL + 1)) / (CMP_SR / NFFT)));
+  MEL = [];
+  for (let m = 1; m <= NMEL; m++) {
+    const a = pts[m - 1], c = pts[m], b = pts[m + 1], f = [];
+    for (let k = a; k <= b; k++) f.push([k, k <= c ? (k - a) / Math.max(1, c - a) : (b - k) / Math.max(1, b - c)]);
+    MEL.push(f);
+  }
+}
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+function feats(x) {
+  if (!MEL) melInit();
+  const nf = Math.max(0, Math.floor((x.length - WIN) / HOP) + 1), db = new Float32Array(nf), F = [];
+  const re = new Float64Array(NFFT), im = new Float64Array(NFFT), lm = new Float64Array(NMEL);
+  for (let f = 0; f < nf; f++) {
+    const o = f * HOP; let e = 0;
+    re.fill(0); im.fill(0);
+    for (let i = 0; i < WIN; i++) { const s = x[o + i]; e += s * s; re[i] = s * HANN[i]; }
+    db[f] = 10 * Math.log10(e / WIN + 1e-10);
+    fft(re, im);
+    for (let m = 0; m < NMEL; m++) { let s = 0; for (const [k, w] of MEL[m]) s += w * (re[k] * re[k] + im[k] * im[k]); lm[m] = Math.log(s + 1e-8); }
+    const c = new Float32Array(NCEP);
+    for (let k = 1; k <= NCEP; k++) { let s = 0; for (let m = 0; m < NMEL; m++) s += lm[m] * Math.cos(Math.PI * k * (m + 0.5) / NMEL); c[k - 1] = s; }
+    F.push(c);
+  }
+  return { db, F, nf };
+}
+// تمييز الكلام من السكوت
+function vad(db) {
+  const n = db.length; if (n < 10) return null;
+  const s = Array.from(db).sort((a, b) => a - b), noise = s[Math.floor(n * 0.1)], peak = s[Math.floor(n * 0.98)];
+  if (peak - noise < 12 || peak < -60) return null;
+  const thr = Math.max(noise + 10, peak - 38), v = new Uint8Array(n);
+  for (let i = 0; i < n; i++) v[i] = db[i] > thr ? 1 : 0;
+  const runs = (val, maxLen) => { for (let i = 0; i < n;) { if (v[i] !== val) { i++; continue; } let j = i; while (j < n && v[j] === val) j++; if (j - i < maxLen && i > 0 && j < n) v.fill(1 - val, i, j); i = j; } };
+  runs(0, 12); runs(1, 6); // سد الفجوات القصيرة (< ١٢٠ م.ث) وحذف الأصوات العابرة
+  let a = 0, b = n - 1; while (a < n && !v[a]) a++; while (b > a && !v[b]) b--;
+  if (b - a < 20) return null;
+  const pauses = [];
+  for (let i = a; i <= b;) { if (v[i]) { i++; continue; } let j = i; while (j <= b && !v[j]) j++; if (j - i >= 28) pauses.push([i, j]); i = j; }
+  return { v, a, b, thr, peak, pauses };
+}
+function cmn(F, a, b, k) {
+  const out = [], mean = new Float32Array(NCEP);
+  for (let i = a; i <= b; i++) for (let c = 0; c < NCEP; c++) mean[c] += F[i][c];
+  for (let c = 0; c < NCEP; c++) mean[c] /= (b - a + 1);
+  for (let i = a; i <= b; i += k) {
+    const v = new Float32Array(NCEP), e = Math.min(b, i + k - 1);
+    for (let t = i; t <= e; t++) for (let c = 0; c < NCEP; c++) v[c] += F[t][c] - mean[c];
+    for (let c = 0; c < NCEP; c++) v[c] /= (e - i + 1);
+    out.push(v);
+  }
+  return out;
+}
+// محاذاة الزمن بين التلاوتين
+function dtw(A, B) {
+  const n = A.length, m = B.length, W = Math.max(Math.ceil(0.35 * Math.max(n, m)), 30), INF = 1e30;
+  let prev = new Float64Array(m + 1).fill(INF), cur = new Float64Array(m + 1);
+  prev[0] = 0;
+  const dir = new Uint8Array(n * m);
+  for (let i = 1; i <= n; i++) {
+    cur.fill(INF);
+    const c0 = i * m / n, lo = Math.max(1, Math.floor(c0 - W)), hi = Math.min(m, Math.ceil(c0 + W)), a = A[i - 1];
+    for (let j = lo; j <= hi; j++) {
+      const b = B[j - 1]; let d = 0;
+      for (let c = 0; c < NCEP; c++) { const t = a[c] - b[c]; d += t * t; }
+      d = Math.sqrt(d);
+      let best = prev[j - 1] + d * 2, k = 0;
+      if (prev[j] + d < best) { best = prev[j] + d; k = 1; }
+      if (cur[j - 1] + d < best) { best = cur[j - 1] + d; k = 2; }
+      cur[j] = best; dir[(i - 1) * m + j - 1] = k;
+    }
+    [prev, cur] = [cur, prev];
+  }
+  const u2h = new Float32Array(n), cnt = new Uint16Array(n), h2u = new Float32Array(m), hc = new Uint16Array(m);
+  let i = n - 1, j = m - 1;
+  while (i >= 0 && j >= 0) {
+    u2h[i] += j; cnt[i]++; h2u[j] += i; hc[j]++;
+    if (i === 0 && j === 0) break;
+    const k = dir[i * m + j];
+    if (i === 0) j--; else if (j === 0) i--; else if (k === 0) { i--; j--; } else if (k === 1) i--; else j--;
+  }
+  for (let t = 0; t < n; t++) u2h[t] = cnt[t] ? u2h[t] / cnt[t] : t * m / n;
+  for (let t = 0; t < m; t++) h2u[t] = hc[t] ? h2u[t] / hc[t] : t * n / m;
+  return { u2h, h2u };
+}
+function envelope(db, a, b, thr, peak, bins = 160) {
+  const out = [], len = b - a + 1;
+  for (let k = 0; k < bins; k++) {
+    const s = a + Math.floor(k * len / bins), e = Math.max(s + 1, a + Math.floor((k + 1) * len / bins));
+    let mx = -200; for (let i = s; i < e && i <= b; i++) if (db[i] > mx) mx = db[i];
+    out.push(Math.max(0, Math.min(1, (mx - thr) / Math.max(6, peak - thr))));
+  }
+  return out;
+}
+
+/* ---------- التحليل ---------- */
+function analyze(u, ref, g) {
+  const uf = feats(u), uv = vad(uf.db);
+  if (!uv) return { ok: false, msg: L('لم يُلتقط صوت واضح. اقترب من الميكروفون وأعد المحاولة.', 'No clear voice was captured. Move closer to the microphone and try again.') };
+  const uDur = (uv.b - uv.a + 1) * HOP / CMP_SR;
+  if (!ref) return { ok: false, msg: L('تعذّر تحميل تلاوة الحصري لهذه الآية. تحقّق من الاتصال وأعد المحاولة.', "Could not load Al-Husary's recitation of this ayah. Check the connection and try again.") };
+  if (!ref.x) {
+    const hDur = Math.max(0.5, ref.dur - 0.6), r = uDur / hDur;
+    return { ok: true, lite: true, uDur, hDur, r, score: Math.round(Math.max(0, 100 - Math.abs(Math.log(r)) * 180)) };
+  }
+  const hf = feats(ref.x), hv = vad(hf.db);
+  if (!hv) return { ok: false, msg: L('تعذّر تحليل تلاوة الحصري لهذه الآية.', "Could not analyse Al-Husary's recitation of this ayah.") };
+  const hDur = (hv.b - hv.a + 1) * HOP / CMP_SR, r = uDur / hDur;
+  const warn = r < 0.4 || r > 2.8;
+  const nU = uv.b - uv.a + 1, nH = hv.b - hv.a + 1, k = Math.max(1, Math.ceil(Math.sqrt(nU * nH / 3e6)));
+  const al = dtw(cmn(uf.F, uv.a, uv.b, k), cmn(hf.F, hv.a, hv.b, k));
+  // تحويل زمن (بإطارات ١٠ م.ث) من تلاوة إلى أخرى
+  const H2U = j => { const t = Math.max(0, Math.min(al.h2u.length - 1, Math.round((j - hv.a) / k))); return uv.a + al.h2u[t] * k; };
+  const U2H = i => { const t = Math.max(0, Math.min(al.u2h.length - 1, Math.round((i - uv.a) / k))); return hv.a + al.u2h[t] * k; };
+  // الكلمات: موضع تقريبي لكل كلمة على زمن الحصري المسموع، بحسب عدد حروفها
+  const ws = txt(g).split(' '), wl = ws.map(w => Math.max(1, nz(w).length)), tot = wl.reduce((a, b) => a + b, 0);
+  const cum = [0]; wl.forEach(l => cum.push(cum[cum.length - 1] + l / tot));
+  const hVoicedBefore = new Float32Array(hf.nf + 1); for (let i = 0; i < hf.nf; i++) hVoicedBefore[i + 1] = hVoicedBefore[i] + (i >= hv.a && i <= hv.b && hv.v[i] ? 1 : 0);
+  const hVoiced = hVoicedBefore[hv.b + 1];
+  const fracAt = j => hVoicedBefore[Math.max(0, Math.min(hf.nf, Math.round(j)))] / Math.max(1, hVoiced);
+  const wordAt = j => { const f = fracAt(j); let w = 0; while (w < ws.length - 1 && cum[w + 1] < f) w++; return w; };
+  const waqf = ws.map(w => /[\u06D6-\u06DC]$/.test(w));
+  const bound = j => { // وقفة الحصري تقع بعد أي كلمة؟ نفضّل علامة الوقف القريبة
+    const f = fracAt(j); let best = 0, bd = 9;
+    for (let w = 0; w < ws.length - 1; w++) { const d = Math.abs(cum[w + 1] - f) - (waqf[w] ? 0.08 : 0); if (d < bd) { bd = d; best = w; } }
+    return best;
+  };
+  // المقاطع بين وقفات الحصري
+  const hp = hv.pauses, cuts = hp.map(([s, e]) => ({ s, e, w: bound((s + e) / 2) }));
+  for (let i = 1; i < cuts.length; i++) if (cuts[i].w <= cuts[i - 1].w) cuts[i].w = Math.min(ws.length - 2, cuts[i - 1].w + 1);
+  const segs = [];
+  let start = hv.a, w0 = 0;
+  [...cuts, { s: hv.b + 1, e: hv.b + 1, w: ws.length - 1 }].forEach(c => {
+    const hs = start, he = c.s - 1;
+    if (he > hs) {
+      const us = H2U(hs), ue = H2U(he);
+      let uvc = 0; for (let i = Math.round(us); i <= Math.round(ue); i++) uvc += uv.v[i] ? 1 : 0;
+      let hvc = 0; for (let i = hs; i <= he; i++) hvc += hv.v[i] ? 1 : 0;
+      segs.push({ text: ws.slice(w0, Math.max(w0, c.w) + 1).join(' '), h: (he - hs + 1) * HOP / CMP_SR, u: Math.max(0, ue - us + 1) * HOP / CMP_SR, r: Math.max(1, uvc) / Math.max(1, hvc), hs, he, us, ue });
+    }
+    start = c.e; w0 = Math.min(ws.length - 1, c.w + 1);
+  });
+  // مطابقة الوقفات
+  const used = new Set(), extra = [];
+  for (const [s, e] of uv.pauses) {
+    const hc = U2H((s + e) / 2), len = (e - s) * HOP / CMP_SR;
+    const m = hp.findIndex(([a, b], i) => !used.has(i) && hc >= a - 45 && hc <= b + 45);
+    if (m >= 0) used.add(m); else extra.push({ w: ws[wordAt(hc)], len });
+  }
+  const missed = hp.map((p, i) => used.has(i) ? null : { w: ws[bound((p[0] + p[1]) / 2)] }).filter(Boolean);
+  const hw = segs.reduce((a, s) => a + s.h, 0) || 1;
+  const pace = segs.reduce((a, s) => a + s.h * Math.max(0, 100 - Math.abs(Math.log(s.r)) * 180), 0) / hw;
+  const pz = hp.length + extra.length ? 100 * used.size / (hp.length + extra.length) : 100;
+  return {
+    ok: true, warn, uDur, hDur, r, segs, hp: hp.length, up: uv.pauses.length, extra, missed,
+    score: Math.round(warn ? Math.min(40, 0.6 * pace + 0.4 * pz) : 0.6 * pace + 0.4 * pz), pace: Math.round(pace), pz: Math.round(pz),
+    env: { h: envelope(hf.db, hv.a, hv.b, hv.thr, hv.peak), u: envelope(uf.db, uv.a, uv.b, uv.thr, uv.peak), nH, nU, ha: hv.a, ua: uv.a }
+  };
+}
+
+/* ---------- الواجهة ---------- */
+const paceTag = r => r < 0.8 ? ['fast', L('أسرع', 'Faster')] : r > 1.25 ? ['slow', L('أبطأ', 'Slower')] : ['ok', L('مناسب', 'Close')];
+function durLine(r) {
+  if (r >= 0.9 && r <= 1.1) return L('سرعتك قريبة جدًا من سرعة الحصري.', "Your pace is very close to Al-Husary's.");
+  if (r < 0.9) return L(`مدة قراءتك أقصر من الحصري بنحو ${pct((1 - r) * 100)}٪. انتبه للمدود والغنن، فهي أول ما يُختصر عند الإسراع.`, `Your reading is about ${pct((1 - r) * 100)}% shorter than Al-Husary's. Watch the madd and ghunnah, they are the first to be shortened when rushing.`);
+  return L(`مدة قراءتك أطول من الحصري بنحو ${pct((r - 1) * 100)}٪.`, `Your reading is about ${pct((r - 1) * 100)}% longer than Al-Husary's.`);
+}
+function cmpSvg(res) {
+  const E = res.env, W = 1000, rtl = !isEn(), X = f => rtl ? W - f * W : f * W, bw = W / E.h.length;
+  let s = '';
+  E.h.forEach((v, i) => { const h = Math.max(1, v * 46); s += `<rect x="${(rtl ? W - (i + 1) * bw : i * bw).toFixed(1)}" y="${(58 - h).toFixed(1)}" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" class="eh"/>`; });
+  E.u.forEach((v, i) => { const h = Math.max(1, v * 46); s += `<rect x="${(rtl ? W - (i + 1) * bw : i * bw).toFixed(1)}" y="112" width="${(bw * 0.7).toFixed(1)}" height="${h.toFixed(1)}" class="eu"/>`; });
+  res.segs.forEach(g => {
+    const cls = paceTag(g.r)[0];
+    const x1 = X((g.us - E.ua) / E.nU), x2 = X((g.ue - E.ua) / E.nU);
+    s += `<rect x="${Math.min(x1, x2).toFixed(1)}" y="108" width="${Math.abs(x2 - x1).toFixed(1)}" height="54" class="sg ${cls}"/>`;
+    [[g.hs, g.us], [g.he, g.ue]].forEach(([h, u]) => { s += `<line x1="${X((h - E.ha) / E.nH).toFixed(1)}" y1="60" x2="${X((u - E.ua) / E.nU).toFixed(1)}" y2="108" class="ln"/>`; });
+  });
+  return `<svg class="cmsvg" viewBox="0 0 ${W} 166" preserveAspectRatio="none" role="img" aria-label="${L('مخطط محاذاة التلاوتين', 'Alignment of the two recitations')}">${s}</svg>
+    <div class="cmleg"><span><i class="eh"></i>${L('الحصري', 'Al-Husary')}</span><span><i class="eu"></i>${L('أنت', 'You')}</span><span><i class="sg ok"></i>${L('مناسب', 'Close')}</span><span><i class="sg fast"></i>${L('أسرع', 'Faster')}</span><span><i class="sg slow"></i>${L('أبطأ', 'Slower')}</span></div>`;
+}
+function resHTML(res) {
+  if (!res.ok) return `<div class="card"><p>${esc(res.msg)}</p></div>`;
+  const ring = `<div class="cmscore" style="--p:${res.score}"><b>${pct(res.score)}</b><span>${L('من ١٠٠', 'of 100')}</span></div>`;
+  const head = `<div class="row cmhead">${ring}<div><b>${L('درجة التطابق التقريبية', 'Approximate match score')}</b><p class="note">${L(`المدة: أنت ${sec(res.uDur)} ث، الحصري ${sec(res.hDur)} ث`, `Duration: you ${sec(res.uDur)} s, Al-Husary ${sec(res.hDur)} s`)}</p></div></div>
+    <p>${durLine(res.r)}</p>`;
+  if (res.lite) return `<div class="card">${head}<p class="note">${L('تعذّر تحليل ملف الحصري بالتفصيل على هذا الجهاز، فاقتصرت المقارنة على المدة.', "Al-Husary's file could not be analysed in detail on this device, so only the duration was compared.")}</p></div>`;
+  const warn = res.warn ? `<p class="cmwarn">${L('يبدو أن التسجيل لا يطابق الآية كاملة، فالنتيجة غير دقيقة.', 'The recording does not seem to match the whole ayah, so the result is not reliable.')}</p>` : '';
+  const notes = [];
+  res.extra.forEach(p => notes.push(p.len > 1.6 ? L(`توقّفت طويلًا (${sec(p.len)} ث) عند «${p.w}» تقريبًا، وقد يكون ترددًا في الحفظ.`, `You paused for a long time (${sec(p.len)} s) around «${p.w}», possibly a memorisation hesitation.`) : L(`وقفة لم يقفها الحصري عند «${p.w}» تقريبًا.`, `A pause Al-Husary did not make around «${p.w}».`)));
+  res.missed.forEach(p => notes.push(L(`وقف الحصري بعد «${p.w}» تقريبًا ووصلتَ القراءة.`, `Al-Husary paused after «${p.w}» but you continued.`)));
+  const segs = res.segs.length > 1 ? `<h3>${L('المقاطع بحسب وقفات الحصري', "Passages by Al-Husary's pauses")}</h3><div class="cmsegs">${res.segs.map(g => { const [c, t] = paceTag(g.r); return `<div class="cmseg"><span class="qtx">${esc(g.text)}</span><span class="row"><em class="tag ${c}">${t}</em><span class="note">${L(`أنت ${sec(g.u)} ث، الحصري ${sec(g.h)} ث`, `You ${sec(g.u)} s, Al-Husary ${sec(g.h)} s`)}</span></span></div>`; }).join('')}</div>` : '';
+  return `<div class="card">${head}${warn}
+    <div class="cmstats"><div><b>${pct(res.pace)}</b><span>${L('تطابق السرعة', 'Pace match')}</span></div><div><b>${pct(res.pz)}</b><span>${L('تطابق الوقفات', 'Pause match')}</span></div><div><b>${AR(res.up)} / ${AR(res.hp)}</b><span>${L('وقفاتك / وقفات الحصري', 'Your pauses / his')}</span></div></div>
+    ${cmpSvg(res)}
+    ${notes.length ? `<ul class="cmnotes">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : `<p class="note">${L('وقفاتك موافقة لوقفات الحصري.', "Your pauses match Al-Husary's.")}</p>`}
+    ${segs}</div>`;
+}
+function vCmp() {
+  if (TAB !== 'cmp') return;
+  if (!CM) { go('read'); return; }
+  const [s, a] = SA(CM.g), i = CM.ids.indexOf(CM.g), ph = CM.phase;
+  const opts = CM.ids.slice(0, 600).map(g => { const [s2, a2] = SA(g); return `<option value="${g}" ${g === CM.g ? 'selected' : ''}>${esc(nameOf(s2))} ${AR(a2)}</option>`; }).join('');
+  const best = S.cmp && S.cmp[CM.g];
+  view.innerHTML = `<div class="card cmp">
+    <div class="row" style="flex-wrap:nowrap"><button class="btn sm back" data-back>→ ${L('رجوع', 'Back')}</button><h2 style="margin:0">${L('قارن مع الحصري', 'Compare with Al-Husary')}</h2></div>
+    <div class="row"><button class="btn sm" id="cmPrev" ${i <= 0 || ph === 'rec' ? 'disabled' : ''} aria-label="${L('الآية السابقة', 'Previous ayah')}">${isEn() ? '‹' : '›'}</button>
+      <select id="cmG" class="sel" ${ph === 'rec' || ph === 'busy' ? 'disabled' : ''} aria-label="${L('الآية', 'Ayah')}">${opts}</select>
+      <button class="btn sm" id="cmNext" ${i >= CM.ids.length - 1 || ph === 'rec' ? 'disabled' : ''} aria-label="${L('الآية التالية', 'Next ayah')}">${isEn() ? '›' : '‹'}</button></div>
+    <div class="cmtxt ${CM.hide ? 'hid' : ''}" lang="ar" dir="rtl">${esc(txt(CM.g))} <span class="ayn">﴿${AR(a)}﴾</span></div>
+    <label class="note"><input type="checkbox" id="cmHide" ${CM.hide ? 'checked' : ''}> ${L('إخفاء نص الآية', 'Hide the ayah text')}</label>
+    ${ph === 'rec' ? `<div class="cmrec"><span class="dot"></span><b>${L('جارٍ التسجيل…', 'Recording…')}</b><span id="cmTime">٠</span><div class="lvl"><i id="cmLvl"></i></div></div>
+      <button class="btn pri big" id="cmStop">${L('إنهاء التسجيل', 'Stop recording')}</button>`
+      : ph === 'busy' ? `<p class="cmbusy">${L('جارٍ التحليل والمقارنة…', 'Analysing and comparing…')}</p>`
+      : `<div class="row"><button class="btn pri" id="cmRec">${CM.res ? L('سجّل مرة أخرى', 'Record again') : L('ابدأ التسجيل', 'Start recording')}</button><button class="btn" id="cmHear">${L('▶ استمع للحصري', '▶ Listen to Al-Husary')}</button>${CM.res && CM.res.ok ? `<button class="btn" id="cmMine">${L('▶ تسجيلك', '▶ Your recording')}</button>` : ''}</div>
+        <p class="note" id="cmStat">${CM.err ? esc(CM.err) : L('اقرأ الآية كاملة بصوت واضح، ثم اضغط «إنهاء التسجيل». يتوقف التسجيل تلقائيًا بعد سكوت طويل.', 'Read the whole ayah clearly, then tap "Stop recording". Recording also stops after a long silence.')}${best ? ' ' + L(`أفضل نتيجة سابقة لهذه الآية: ${pct(best)}.`, `Your best for this ayah: ${pct(best)}.`) : ''}</p>`}
+  </div>
+  ${ph === 'done' && CM.res ? resHTML(CM.res) + (CM.res.ok && i < CM.ids.length - 1 ? `<button class="btn pri" id="cmGoNext">${L('الآية التالية', 'Next ayah')}</button>` : '') : ''}
+  <p class="note cmdisc">${L('المقارنة تقريبية، تقيس المدة والسرعة والوقفات من الصوت فقط، ولا تحكم على صحة الحروف أو أحكام التجويد. وتبقى القراءة على الشيخ هي الأصل.', 'This comparison is approximate. It measures duration, pace and pauses from the audio only, and does not judge letters or tajweed rules. Reading to a teacher remains the reference.')}</p>`;
+  const setG = g => { if (CM.rec) return; cmpAudio.pause(); CM.g = g; CM.res = null; CM.err = ''; CM.phase = 'ready'; refLoad(g); vCmp(); };
+  $('#cmG').onchange = e => setG(+e.target.value);
+  $('#cmPrev').onclick = () => i > 0 && setG(CM.ids[i - 1]);
+  $('#cmNext').onclick = () => i < CM.ids.length - 1 && setG(CM.ids[i + 1]);
+  const gn = $('#cmGoNext'); if (gn) gn.onclick = () => { setG(CM.ids[i + 1]); window.scrollTo(0, 0); };
+  $('#cmHide').onchange = e => { CM.hide = e.target.checked; view.querySelector('.cmtxt').classList.toggle('hid', CM.hide); };
+  const rb = $('#cmRec'); if (rb) rb.onclick = () => { cmpAudio.pause(); recStart(); };
+  const sb = $('#cmStop'); if (sb) sb.onclick = recStop;
+  const hb = $('#cmHear'); if (hb) hb.onclick = async () => {
+    if (!cmpAudio.paused) { cmpAudio.pause(); return; }
+    const r = await refLoad(CM.g);
+    cmpAudio.src = r ? r.url : refUrls(CM.g)[2];
+    cmpAudio.play().catch(() => toast(L('تعذّر تشغيل الصوت، تحقّق من الاتصال', 'Could not play the audio. Check the connection.')));
+  };
+  const mb = $('#cmMine'); if (mb) mb.onclick = () => { if (!cmpAudio.paused) { cmpAudio.pause(); return; } cmpAudio.src = CM.wav; cmpAudio.play().catch(() => {}); };
+  trNode(view);
+}
+
 loadS();
 applyLang();
 render();
 let lastDay = iso(today());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && iso(today()) !== lastDay) { lastDay = iso(today()); if (TAB !== 'read') render(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__cm = () => CM;
 window.__miqrari = { dcap: () => DCAP, metrics, checkBadges, xpOf, pack, unpack, doneList, makeQuiz, split, seqOf, cycleIn, curCycle, schedule, nz, eq, SA, G, pageOf, juzOf, streak, reviewToday, memoSet, S: () => S, U: () => U };
 }
