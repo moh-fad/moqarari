@@ -1,0 +1,12 @@
+{
+  "name": "مقرري — جدول حفظ القرآن",
+  "short_name": "مقرري",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4ede7",
+  "theme_color": "#87121b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
