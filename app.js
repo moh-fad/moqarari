@@ -335,10 +335,10 @@ function render() {
 const dayChips = (arr, name, skip = []) => [6, 0, 1, 2, 3, 4, 5].filter(i => !skip.includes(i)).map(i => `<button class="chip ${arr.includes(i) ? 'on' : ''}" data-${name}="${i}">${WD[i]}</button>`).join('');
 // أزرار تفتح آيات معينة في المصحف
 let ACTS = [];
-const act = (label, ids, title, opts = {}) => { ACTS.push({ ids, title, recite: !!opts.recite, quiz: !!opts.quiz }); return `<button class="btn ${opts.cls || ''} ${opts.recite ? 'aud recb' : ''}" data-a="${ACTS.length - 1}">${label}</button>`; };
+const act = (label, ids, title, opts = {}) => { ACTS.push({ ids, title, recite: !!opts.recite, quiz: !!opts.quiz, cmp: !!opts.cmp }); return `<button class="btn ${opts.cls || ''} ${opts.recite ? 'aud recb' : ''}" data-a="${ACTS.length - 1}">${label}</button>`; };
 view.addEventListener('click', e => {
   const b = e.target.closest('[data-a]');
-  if (b && ACTS[+b.dataset.a]) { const a = ACTS[+b.dataset.a]; if (a.quiz) return startQuiz(a.ids, a.title); if (openReader(a.ids, a.title) && a.recite) startRecite(); return; }
+  if (b && ACTS[+b.dataset.a]) { const a = ACTS[+b.dataset.a]; if (a.quiz) return startQuiz(a.ids, a.title); if (a.cmp) return pickReciter(a.ids); if (openReader(a.ids, a.title) && a.recite) startRecite(); return; }
   const lb = e.target.closest('[data-lang]'); if (lb) return setLang(lb.dataset.lang);
   const gb = e.target.closest('[data-go]'); if (gb) return go(gb.dataset.go);
   if (e.target.closest('[data-back]')) go(BACK === TAB ? 'today' : BACK);
@@ -455,7 +455,7 @@ function vToday() {
   } else if (cur.type === 'lesson') {
     main = `<div class="card hero"><span class="tag">${cur.last ? 'آخر درس في المقرّر' : 'يوم الدرس'}</span><h1>${cur.last ? 'تسميع المقرّر كاملًا' : 'مراجعة وتسميع'}</h1>` + (cur.ids ?
       `<p class="sub">${cur.last ? 'تسميع المقرّر كاملًا اليوم:' : 'سمّع ما حفظته منذ الدرس السابق:'}</p><div class="portion">${idsTxt(cur.ids)}</div><p class="sub">${idsMeta(cur.ids)}</p>
-       <div class="row">${act('اختبار', cur.ids, 'تسميع اليوم', { cls: 'big', quiz: true })}${act('تسميع صوتي', cur.ids, 'تسميع اليوم', { recite: true })}${act('عرض الآيات', cur.ids, 'تسميع اليوم: ' + idsTxt(cur.ids))}</div>`
+       <div class="row">${act('اختبار', cur.ids, 'تسميع اليوم', { cls: 'big', quiz: true })}${act('تسميع صوتي', cur.ids, 'تسميع اليوم', { recite: true })}${act('قارن مع قارئ', cur.ids, '', { cmp: true })}${act('عرض الآيات', cur.ids, 'تسميع اليوم: ' + idsTxt(cur.ids))}</div>`
       : `<p class="sub">${cur.first ? 'هذا أول درس في المقرّر الجديد.' : 'لا يوجد حفظ جديد منذ الدرس السابق.'} ${(() => { const x = sch.find(e => e.type === 'todo' && e.k > T && e.ids); return x ? 'ورد ' + dayLong(x.d) + ': ' + idsTxt(x.ids) : ''; })()}</p>`) + `</div>`;
   } else if (cur.type === 'done') {
     main = `<div class="card hero"><span class="tag">أتممت ورد اليوم</span><h1>بارك الله فيك</h1>
@@ -467,7 +467,7 @@ function vToday() {
     const opts = []; for (let i = cur.r[0]; i <= Math.min(n - 1, cur.r[1] + 15); i++) { const [s, a] = SA(seq[i]); opts.push(`<option value="${i}" ${i === cur.r[1] ? 'selected' : ''}>${esc(nameOf(s))} ${AR(a)}</option>`); }
     main = `<div class="card hero"><span class="tag">ورد اليوم</span><h1>حفظ اليوم</h1>
       <div class="portion">${idsTxt(cur.ids)}</div><p class="sub">${idsMeta(cur.ids)}</p>
-      <div class="row">${act('عرض الآيات', cur.ids, 'ورد اليوم: ' + idsTxt(cur.ids))}${act('تسميع صوتي', cur.ids, 'ورد اليوم', { recite: true })}${act('اختبار', cur.ids, 'ورد اليوم', { quiz: true })}
+      <div class="row">${act('عرض الآيات', cur.ids, 'ورد اليوم: ' + idsTxt(cur.ids))}${act('تسميع صوتي', cur.ids, 'ورد اليوم', { recite: true })}${act('قارن مع قارئ', cur.ids, '', { cmp: true })}${act('اختبار', cur.ids, 'ورد اليوم', { quiz: true })}
       <button class="btn big" id="done">تمّ الحفظ</button></div>
       <details style="margin-top:8px"><summary class="note" style="color:inherit;opacity:.85">حفظت أقل أو أكثر؟</summary>
       <div class="row"><label class="note" style="color:inherit" for="upto">وصلت إلى:</label><select id="upto" style="flex:1;color:var(--ink)">${opts.join('')}</select><button class="btn" id="donePart">سجّل</button></div></details></div>`;
@@ -1250,7 +1250,7 @@ function vRead() {
         <button class="btn sm pri" id="qzBtn">اختبار</button>
         <button class="btn sm pri aud recb" id="recBtn">تسميع صوتي</button>
         <button class="btn sm aud" id="playAll">▶ الحصري</button>
-        <button class="btn sm aud" id="cmpBtn">قارن مع القرّاء</button>
+        <button class="btn sm" id="cmpBtn">قارن مع قارئ</button>
         <button class="btn sm audl" id="playLinks">▶ الحصري</button>
         <button class="btn sm" id="optBtn" aria-expanded="${R.opt ? 'true' : 'false'}">خيارات</button>
       </div>
@@ -1279,7 +1279,7 @@ function vRead() {
   $('#playAll').onclick = () => play(R.ids);
   $('#playLinks').onclick = () => { R.mode = 'ayah'; render(); toast('اضغط «استمع» بجانب أي آية لتُفتح تلاوة الحصري في المتصفح', 4500); };
   $('#recBtn').onclick = () => RC ? stopRecite() : startRecite();
-  $('#cmpBtn').onclick = () => startCompare(R.ids, (PL && curG()) || (todayE && todayE.ids && R.all ? todayE.ids[0] : R.ids[0]));
+  $('#cmpBtn').onclick = () => pickReciter(R.ids, (PL && curG()) || (todayE && todayE.ids && R.all ? todayE.ids[0] : R.ids[0]));
   $('#rep').onchange = e => { S.rep = +e.target.value; save(); };
   $('#rate').onchange = e => { S.rate = +e.target.value; audio.playbackRate = S.rate; save(); };
   $('#echo').onchange = e => { S.echo = e.target.checked; save(); };
@@ -1584,6 +1584,29 @@ function startCompare(ids, g) {
   CM = { ids: ids.slice(), g: ids.includes(g) ? g : ids[0], phase: 'ready', hide: false, res: null };
   refLoad(CM.g);
   go('cmp');
+}
+// نافذة اختيار القارئ قبل المقارنة
+const SITE_URL = 'https://moh-fad.github.io/moqarari/';
+function pickReciter(ids, g) {
+  if (!ids || !ids.length) return;
+  const el = document.createElement('div'); el.className = 'sheetbg';
+  const close = () => el.remove();
+  el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="${L('اختر القارئ', 'Choose a reciter')}">
+    <h2>${L('قارن تسميعك مع قارئ', 'Compare your recitation with a reciter')}</h2>
+    <p class="note">${L('اختر القارئ بحسب السرعة التي تريد أن تقارن بها قراءتك.', 'Choose a reciter by the pace you want to compare with.')}</p>
+    <div class="rlist">${CMPR.map((r, i) => `<button class="ropt ${r.k === CR().k ? 'on' : ''}" data-pr="${r.k}"><span class="spd s${i}"><i></i><i></i><i></i></span><span><b>${L(r.n, r.en)}</b><small>${L(r.d, r.de)}</small></span></button>`).join('')}</div>
+    ${EMBED ? `<p class="note">${L('المقارنة تحتاج إلى الميكروفون، وهو غير متاح داخل Claude. افتح نسخة الموقع لاستخدامها.', 'The comparison needs the microphone, which is not available inside Claude. Open the website version to use it.')}</p><a class="btn pri" href="${SITE_URL}" target="_blank" rel="noopener">${L('افتح نسخة الموقع', 'Open the website version')}</a>` : ''}
+    <button class="btn" data-x>${L('إلغاء', 'Cancel')}</button></div>`;
+  document.body.appendChild(el);
+  el.onclick = e => {
+    if (e.target === el || e.target.closest('[data-x]')) return close();
+    const b = e.target.closest('[data-pr]'); if (!b) return;
+    S.cmpR = b.dataset.pr; save();
+    if (EMBED) { el.querySelectorAll('.ropt').forEach(x => x.classList.toggle('on', x === b)); return; }
+    close(); startCompare(ids, g);
+  };
+  trNode(el);
+  const f = el.querySelector('.ropt.on') || el.querySelector('.ropt'); if (f) f.focus();
 }
 function cmpAbort() {
   if (!CM) return;
