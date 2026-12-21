@@ -409,3 +409,6 @@ details[open]>:not(summary){animation:fin .3s ease}
 .card.rev .ico{width:18px;height:18px;vertical-align:-3px;color:var(--ok)}
 .stab{display:flex;margin:4px 0 14px}.stab button{flex:1}
 .stab .ico{width:16px;height:16px;vertical-align:-3px}
+.nextw{margin-top:14px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.12);display:grid;gap:4px}
+.nextw span{font-size:14px;opacity:.9}.nextw b{font-family:var(--q);font-size:22px;font-weight:400}
+.nextw .btn{justify-self:start;margin-top:4px}

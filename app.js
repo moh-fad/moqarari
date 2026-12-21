@@ -473,6 +473,9 @@ function vToday() {
   const memoLeft = sch.filter(e => e.type === 'todo').length;
   const left = n - p.i;
   let main = '';
+  // في أيام الدرس والراحة لا يوجد حفظ جديد، فنُظهر الورد القادم
+  const nx = sch.find(e => e.type === 'todo' && e.k > T && e.ids);
+  const nextBox = nx ? `<div class="nextw"><span>الورد القادم ${dayLong(nx.d)}:</span><b>${esc(idsTxt(nx.ids))}</b>${act('عرض الورد القادم', nx.ids, `ورد ${dayLong(nx.d)}: ${idsTxt(nx.ids)}`, { cls: 'sm' })}</div>` : '';
   if (!cur) {
     const first = sch.find(e => e.type === 'todo' && e.r);
     main = `<div class="card hero"><span class="tag">مقرر ${esc(c.name)}</span><h1>يبدأ المقرّر ${dayLong(c.start)}</h1>
@@ -480,15 +483,15 @@ function vToday() {
       <div class="row">${act('افتح المقرّر', seq, `مقرر ${c.name}`, { cls: 'big' })}</div></div>`;
   } else if (cur.type === 'lesson') {
     main = `<div class="card hero"><span class="tag">${cur.last ? 'آخر درس في المقرّر' : 'يوم الدرس'}</span><h1>${cur.last ? 'تسميع المقرّر كاملًا' : 'مراجعة وتسميع'}</h1>` + (cur.ids ?
-      `<p class="sub">${cur.last ? 'تسميع المقرّر كاملًا اليوم:' : 'سمّع ما حفظته منذ الدرس السابق:'}</p><div class="portion">${idsTxt(cur.ids)}</div><p class="sub">${idsMeta(cur.ids)}</p>
+      `<p class="sub">${cur.last ? 'تسميع المقرّر كاملًا اليوم:' : 'لا يوجد حفظ جديد في يوم الدرس. سمّع ما حفظته منذ الدرس السابق:'}</p><div class="portion">${idsTxt(cur.ids)}</div><p class="sub">${idsMeta(cur.ids)}</p>
        <div class="row">${act('اختبار', cur.ids, 'تسميع اليوم', { cls: 'big', quiz: true })}${act('تسميع صوتي', cur.ids, 'تسميع اليوم', { recite: true })}${act('قارن مع قارئ', cur.ids, '', { cmp: true })}${act('عرض الآيات', cur.ids, 'تسميع اليوم: ' + idsTxt(cur.ids))}</div>`
-      : `<p class="sub">${cur.first ? 'هذا أول درس في المقرّر الجديد.' : 'لا يوجد حفظ جديد منذ الدرس السابق.'} ${(() => { const x = sch.find(e => e.type === 'todo' && e.k > T && e.ids); return x ? 'ورد ' + dayLong(x.d) + ': ' + idsTxt(x.ids) : ''; })()}</p>`) + `</div>`;
+      : `<p class="sub">${cur.first ? 'هذا أول درس في المقرّر الجديد، ولا يوجد حفظ جديد في يوم الدرس.' : 'لم يُسجَّل حفظ منذ الدرس السابق، ولا يوجد حفظ جديد في يوم الدرس.'}</p>`) + nextBox + `</div>`;
   } else if (cur.type === 'done') {
     main = `<div class="card hero"><span class="tag">أتممت ورد اليوم</span><h1>بارك الله فيك</h1>
       <div class="portion">${idsTxt(cur.ids)}</div><p class="sub">${idsMeta(cur.ids)}</p>
       <div class="row">${act('عرض الآيات', cur.ids, 'ورد اليوم: ' + idsTxt(cur.ids))}${act('اختبار', cur.ids, 'ورد اليوم', { cls: 'big', quiz: true })}${act('إعادة التسميع', cur.ids, 'ورد اليوم', { recite: true })}<button class="btn" id="undo">تراجع</button></div></div>`;
   } else if (cur.type === 'rest') {
-    main = `<div class="card hero"><span class="tag">يوم راحة</span><h1>لا يوجد حفظ اليوم</h1><p class="sub">يمكنك مراجعة ما حفظته.</p></div>`;
+    main = `<div class="card hero"><span class="tag">يوم راحة</span><h1>لا يوجد حفظ اليوم</h1><p class="sub">يمكنك مراجعة ما حفظته.</p>${nextBox}</div>`;
   } else if (cur.type === 'todo' && cur.r) {
     const opts = []; for (let i = cur.r[0]; i <= Math.min(n - 1, cur.r[1] + 15); i++) { const [s, a] = SA(seq[i]); opts.push(`<option value="${i}" ${i === cur.r[1] ? 'selected' : ''}>${esc(nameOf(s))} ${AR(a)}</option>`); }
     main = `<div class="card hero"><span class="tag">ورد اليوم</span><h1>حفظ اليوم</h1>
