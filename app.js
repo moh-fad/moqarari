@@ -1301,7 +1301,9 @@ function vRead() {
   peeked.clear();
   // تظليل ورد اليوم ومراجعته داخل المصحف
   const todayRow = sch.find(e => e.today) || (revOf(c) ? daysOf(c).find(e => e.today) : null);
-  const hN = new Set(!S.hlOff && todayE ? todayE.ids.filter(g => R.set.has(g)) : []), hR = new Set(!S.hlOff && todayRow && todayRow.rv ? todayRow.rv.filter(g => R.set.has(g)) : []);
+  const hE = todayE || sch.find(e => e.type === 'todo' && e.k > iso(today()) && e.ids);
+  const hLab = !hE ? '' : hE === todayE ? (todayE.type === 'lesson' ? 'تسميع اليوم' : 'ورد اليوم') : `الورد القادم (${WD[hE.d.getDay()]})`;
+  const hN = new Set(!S.hlOff && hE ? hE.ids.filter(g => R.set.has(g)) : []), hR = new Set(!S.hlOff && todayRow && todayRow.rv ? todayRow.rv.filter(g => R.set.has(g)) : []);
   const hc = g => hN.has(g) ? ' hl-n' : hR.has(g) ? ' hl-r' : '';
   let body = '';
   if (R.mode === 'page') {
@@ -1329,7 +1331,7 @@ function vRead() {
   const quick = [];
   if (p) quick.push(`<button class="chip ${R.all ? 'on' : ''}" id="rAll">المقرر كامل</button>`);
   if (todayE) quick.push(`<button class="chip" id="rToday">${todayE.type === 'lesson' ? 'تسميع اليوم' : 'ورد اليوم'}</button>`);
-  if (todayE || (todayRow && todayRow.rv)) quick.push(`<button class="chip ${S.hlOff ? '' : 'on'}" id="hlBtn" aria-pressed="${!S.hlOff}">تظليل ورد اليوم</button>`);
+  if (hE || (todayRow && todayRow.rv)) quick.push(`<button class="chip ${S.hlOff ? '' : 'on'}" id="hlBtn" aria-pressed="${!S.hlOff}">تظليل ورد اليوم</button>`);
   view.innerHTML = `
     <div class="rbar">
       <div class="row" style="flex-wrap:nowrap">${R.all ? '' : '<button class="btn sm back" data-back>→ رجوع</button>'}<div class="rtitle">${esc(R.title)}</div></div>
@@ -1359,7 +1361,7 @@ function vRead() {
       </div>
       <p class="note emb-note">${R.mode === 'ayah' ? 'تُفتح تلاوة الحصري في المتصفح خارج التطبيق.' : ''}</p>
     </div>
-    ${hN.size || hR.size ? `<div class="hleg">${hN.size ? `<span><i class="hl-n"></i>${todayE.type === 'lesson' ? 'تسميع اليوم' : 'ورد اليوم'}</span>` : ''}${hR.size ? '<span><i class="hl-r"></i>مراجعة اليوم</span>' : ''}</div>` : ''}
+    ${hN.size || hR.size ? `<div class="hleg">${hN.size ? `<span><i class="hl-n"></i>${hLab}</span>` : ''}${hR.size ? '<span><i class="hl-r"></i>مراجعة اليوم</span>' : ''}</div>` : ''}
     <div id="txt">${body}</div>`;
   $('#hideSel').value = R.hide; applyHide();
   const ra = $('#rAll'); if (ra) ra.onclick = () => { R.all = true; render(); };
