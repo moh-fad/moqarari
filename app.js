@@ -1401,6 +1401,21 @@ function eq(a, b) {
   if (L <= 2) return false;
   return lev(a, b) <= (L <= 5 ? 1 : L <= 9 ? 2 : 3);
 }
+// نغمة خفيفة عند بدء التسميع وإنهائه (تُولَّد بالمتصفح بلا ملفات)
+let ACX = null;
+function chime(up) {
+  try {
+    ACX = ACX || new (window.AudioContext || window.webkitAudioContext)();
+    if (ACX.state === 'suspended') ACX.resume();
+    const t0 = ACX.currentTime + 0.01, notes = up ? [660, 880] : [880, 587];
+    notes.forEach((f, k) => {
+      const o = ACX.createOscillator(), g = ACX.createGain(), t = t0 + k * 0.11;
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(g).connect(ACX.destination); o.start(t); o.stop(t + 0.25);
+    });
+  } catch (e) {}
+}
 function startRecite() {
   const useD = EMBED && DCAP;
   if (!useD && (!SR || EMBED)) { toast('المتصفح لا يدعم التسميع الصوتي. جرّب متصفح كروم.', 4000); return; }
@@ -1416,7 +1431,7 @@ function startRecite() {
   panel.classList.add('on'); $('#recBtn').textContent = 'إيقاف التسميع';
   $('#rcStop').textContent = 'إنهاء'; $('#rcStop').onclick = () => finishRecite(true);
   $('#rcMsg').textContent = 'ابدأ القراءة من أول المقطع…'; $('#rcHeard').textContent = '';
-  setCur(); listen();
+  chime(true); setCur(); listen();
 }
 function setState() { $('#rcState').innerHTML = RC && !RC.paused ? '<span class="dot"></span>جارٍ الاستماع…' : 'الحصري يقرأ…'; }
 function listen() {
@@ -1501,6 +1516,7 @@ function correct(g) {
 }
 function finishRecite(manual) {
   if (!RC) return;
+  chime(false);
   const errs = RC.errs, total = RC.W.length, got = RC.ptr, errG = RC.errG, W = RC.W;
   if (RC.d) { try { DCAP.stop().catch(() => {}); } catch (e) {} }
   RC.active = false; try { RC.rec && RC.rec.abort(); } catch (e) {}
