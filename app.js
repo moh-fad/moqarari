@@ -102,6 +102,8 @@ function loadS() {
 }
 const save = () => { if (U.cur) lsSet('miqrari.u.' + U.cur, JSON.stringify(S)); };
 const THEMES = [['cream', 'كريمي', '#f4ede7', '#87121b'], ['beige', 'بيج', '#e3ceb9', '#87121b'], ['white', 'أبيض', '#ffffff', '#87121b'], ['dark', 'داكن', '#241618', '#d0485a'], ['black', 'داكن جداً', '#0a0607', '#e3ceb9']];
+// ألوان تظليل الورد: [المفتاح، الاسم، فاتح، داكن]
+const HLC = [['yellow', 'أصفر', '#ffe27a', '#7a5f12'], ['green', 'أخضر', '#c8ecb0', '#365e1f'], ['blue', 'أزرق', '#bfe0ff', '#1f4a75'], ['pink', 'وردي', '#ffc9d6', '#6e2639'], ['orange', 'برتقالي', '#ffd3a6', '#7a4416']];
 function applyTheme() {
   const r = document.documentElement;
   // الوضعيات القديمة: تلقائي ونهاري صاروا كريمي، وليلي صار داكن
@@ -110,6 +112,10 @@ function applyTheme() {
   if (S.kids) r.dataset.kids = 1; else delete r.dataset.kids;
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = getComputedStyle(r).getPropertyValue('--hero').trim() || '#87121b';
   r.style.setProperty('--fs', S.fs);
+  const h = HLC.find(x => x[0] === S.hlc) || HLC[0], dk = S.theme === 'dark' || S.theme === 'black';
+  r.style.setProperty('--hln', h[dk ? 3 : 2]);
+  // المراجعة بالأخضر، إلا إذا اختير الأخضر للورد فتصير زرقاء
+  r.style.setProperty('--hlr', h[0] === 'green' ? (dk ? '#1f4a75' : '#bfe0ff') : (dk ? '#1f4d33' : '#cdebd3'));
 }
 
 /* ============ التقويم ============ */
@@ -510,7 +516,7 @@ function vToday() {
   const upcoming = sch.filter(e => e.k > T).slice(0, 5);
   const stars = sch.filter(e => e.type === 'done').length;
   const kidStars = S.kids ? `<div class="card kstars"><b>نجومك هذا الشهر</b><div>${stars ? ic('star', 'st2').repeat(Math.min(stars, 30)) : '<span class="note">احفظ وردك لتحصل على أول نجمة</span>'}</div></div>` : '';
-  view.innerHTML = top + main + rvCard(cur) + kidStars + `
+  view.innerHTML = top + main + portionText(cur, nx) + rvCard(cur) + kidStars + `
     <div class="card"><div class="row" style="justify-content:space-between"><b>مقرر ${esc(c.name)}</b><span class="note">${esc(idsTxt(seq))}</span></div>
       <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
       <div class="stats"><div><b>${AR(pct)}٪</b><span>المنجَز</span></div><div><b>${AR(left)}</b><span>آية متبقية</span></div><div><b>${AR(memoLeft)}</b><span>يوم حفظ متبقٍّ</span></div></div>
@@ -520,6 +526,7 @@ function vToday() {
     ${upcoming.length && !S.kids ? `<p class="note">اضغط على أي يوم لعرض آياته.</p><div class="card"><ul class="days">${upcoming.map(dayRow).join('')}</ul></div>` : ''}`;
   bindDays(sch); bindExtra();
   bindRv(c, cur);
+  const pt = $('#ptxt'); if (pt) pt.ontoggle = () => { S.ptxtClosed = !pt.open; save(); };
   const done = $('#done'); if (done) done.onclick = () => markDone(p, cur.r[1]);
   const dp = $('#donePart'); if (dp) dp.onclick = () => markDone(p, +$('#upto').value);
   const un = $('#undo'); if (un) un.onclick = () => { p.i = p.log[T][0]; delete p.log[T]; save(); render(); };
@@ -528,6 +535,33 @@ function bindRv(c, e) {
   const rp = revOf(c), T = iso(today());
   const rvd = $('#rvDone'); if (rvd) rvd.onclick = () => { rp.log = rp.log || {}; rp.log[T] = e.rvR; rp.i = e.rvR[1] + 1; save(); toast('بارك الله فيك'); render(); setTimeout(checkBadges, 2700); };
   const rvu = $('#rvUndo'); if (rvu) rvu.onclick = () => { rp.i = rp.log[T][0]; delete rp.log[T]; save(); render(); };
+}
+// نص الورد على صفحات المصحف، والورد مظلَّل
+function mushafPages(ids, hl, maxPages = 3) {
+  const ps = planSet(), set = new Set(ids);
+  let lo = TOTAL, hi = 1; for (const g of ids) { if (g < lo) lo = g; if (g > hi) hi = g; }
+  const p1 = pageOf(lo), p2 = Math.min(pageOf(hi), p1 + maxPages - 1);
+  let out = '';
+  for (let pg = p1; pg <= p2; pg++) {
+    const [a, z] = pageRange(pg); let h = '';
+    for (let g = a; g <= z; g++) {
+      if (!ps.has(g) && !set.has(g)) continue;
+      const [s, n] = SA(g);
+      if (n === 1) h += `<span class="sura">سورة ${esc(Q.names[s - 1])}</span>${s !== 1 && s !== 9 ? `<span class="basm">${BASM}</span>` : ''}`;
+      h += `<span class="ay${hl.has(g) ? ' hl-n' : ''}">${words(g)} <span class="num">﴿${AR(n)}﴾</span></span> `;
+    }
+    out += `<div class="page">${h}<span class="pno">${AR(pg)}</span></div>`;
+  }
+  return { html: out, more: pageOf(hi) > p2 };
+}
+function portionText(cur, nx) {
+  if (S.hlOff) return '';
+  const e = cur && cur.ids && cur.type !== 'miss' ? cur : nx;
+  if (!e || !e.ids || !e.ids.length) return '';
+  const lab = e === cur ? (cur.type === 'lesson' ? 'نص تسميع اليوم' : 'نص ورد اليوم') : `نص الورد القادم (${WD[e.d.getDay()]})`;
+  const m = mushafPages(e.ids, new Set(e.ids));
+  return `<details class="card ptxt" ${S.ptxtClosed ? '' : 'open'} id="ptxt"><summary><b>${lab}</b></summary>${m.html}
+    <div class="row">${act(m.more ? 'اقرأ الورد كاملًا في المصحف' : 'افتح في المصحف', e.ids, `${e === cur && cur.type === 'lesson' ? 'تسميع' : 'ورد'} ${dayLong(e.d)}: ${idsTxt(e.ids)}`, { cls: 'sm' })}</div></details>`;
 }
 function rvCard(e) {
   if (!e || !e.rv) return '';
@@ -811,6 +845,8 @@ function vSettings() {
     <div class="card">
       <label class="f" style="margin-top:0">الألوان</label>
       <div class="chips">${THEMES.map(([k, l, bg, bt]) => `<button class="chip thc ${S.theme === k ? 'on' : ''}" data-th="${k}"><i style="background:${bg};box-shadow:inset 0 0 0 7px ${bg},inset 0 0 0 20px ${bt}"></i>${l}</button>`).join('')}</div>
+      <label class="f">لون تظليل الورد</label>
+      <div class="chips">${HLC.map(([k, l, c1, c2]) => `<button class="chip thc ${(S.hlc || 'yellow') === k ? 'on' : ''}" data-hlc="${k}"><i style="background:${S.theme === 'dark' || S.theme === 'black' ? c2 : c1}"></i>${l}</button>`).join('')}</div>
       <label class="f"><input type="checkbox" id="kidsT" ${S.kids ? 'checked' : ''}> وضع الأطفال: خط أكبر وواجهة أبسط</label>
       <label class="f">حجم خط المصحف</label>
       <div class="row"><button class="btn sm" data-fs="-1" aria-label="تصغير الخط">أ−</button><span id="fsv">${AR(Math.round(S.fs * 100))}٪</span><button class="btn sm" data-fs="1" aria-label="تكبير الخط">أ+</button></div>
@@ -830,6 +866,7 @@ function vSettings() {
   view.querySelectorAll('[data-les]').forEach(b => b.onclick = () => { const i = +b.dataset.les; const nl = S.lesson.includes(i) ? S.lesson.filter(x => x !== i) : [...S.lesson, i]; if (!nl.length) { toast('يجب اختيار يوم درس واحد على الأقل'); return; } S.lesson = nl; S.rest = S.rest.filter(x => x !== i); save(); render(); });
   view.querySelectorAll('[data-rst]').forEach(b => b.onclick = () => { const i = +b.dataset.rst; S.rest = S.rest.includes(i) ? S.rest.filter(x => x !== i) : [...S.rest, i]; save(); render(); });
   view.querySelectorAll('[data-th]').forEach(b => b.onclick = () => { S.theme = b.dataset.th; save(); applyTheme(); render(); });
+  view.querySelectorAll('[data-hlc]').forEach(b => b.onclick = () => { S.hlc = b.dataset.hlc; save(); applyTheme(); render(); });
   view.querySelectorAll('[data-fs]').forEach(b => b.onclick = () => { S.fs = Math.min(1.8, Math.max(0.7, Math.round((S.fs + b.dataset.fs * 0.1) * 10) / 10)); save(); applyTheme(); $('#fsv').textContent = AR(Math.round(S.fs * 100)) + '٪'; });
   $('#revp').onchange = e => { S.rev.pages = +e.target.value; save(); };
   $('#kidsT').onchange = e => { S.kids = e.target.checked; save(); applyTheme(); toast(S.kids ? 'تم تفعيل وضع الأطفال' : 'تم إيقاف وضع الأطفال'); };
