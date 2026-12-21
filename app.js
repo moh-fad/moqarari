@@ -1250,7 +1250,7 @@ function vRead() {
         <button class="btn sm pri" id="qzBtn">اختبار</button>
         <button class="btn sm pri aud recb" id="recBtn">تسميع صوتي</button>
         <button class="btn sm aud" id="playAll">▶ الحصري</button>
-        <button class="btn sm aud" id="cmpBtn">قارن مع الحصري</button>
+        <button class="btn sm aud" id="cmpBtn">قارن مع القرّاء</button>
         <button class="btn sm audl" id="playLinks">▶ الحصري</button>
         <button class="btn sm" id="optBtn" aria-expanded="${R.opt ? 'true' : 'false'}">خيارات</button>
       </div>
@@ -1565,7 +1565,7 @@ $('#who').onclick = () => go('users');
 $('#home').onclick = () => go('today');
 $('#gear').onclick = () => go('settings');
 /* ============ مقارنة التسميع بتلاوة الحصري ============
-   يسجّل المستخدم الآية، ويُحمَّل ملف الحصري للآية نفسها، ثم يُحلَّل الصوتان:
+   يسجّل المستخدم الآية، ويُحمَّل ملف القارئ المختار للآية نفسها، ثم يُحلَّل الصوتان:
    المدة، والسرعة في كل مقطع (بمحاذاة DTW على خصائص MFCC)، والوقفات.
    المقارنة صوتية تقريبية، ولا تحكم على الحروف ولا على أحكام التجويد. */
 const L = (ar, en) => isEn() ? en : ar;
@@ -1593,11 +1593,19 @@ function cmpAbort() {
 }
 
 /* ---------- ملف الحصري ---------- */
-const refUrls = g => { const [s, a] = SA(g), k = pad3(s) + pad3(a); return [`https://cdn.islamic.network/quran/audio/128/ar.husary/${g}.mp3`, `https://verses.quran.com/Husary/mp3/${k}.mp3`, `https://everyayah.com/data/Husary_128kbps/${k}.mp3`]; };
+// القرّاء المتاحون للمقارنة، من الأبطأ إلى الأسرع
+const CMPR = [
+  { k: 'husary', n: 'الحصري', en: 'Al-Husary', d: 'بطيء، مرتّل', de: 'slow, measured', ev: 'Husary_128kbps', qc: 'Husary', isl: 'ar.husary' },
+  { k: 'alafasy', n: 'العفاسي', en: 'Al-Afasy', d: 'متوسط', de: 'medium', ev: 'Alafasy_128kbps', qc: 'Alafasy', isl: 'ar.alafasy' },
+  { k: 'sudais', n: 'السديس', en: 'As-Sudais', d: 'سريع', de: 'fast', ev: 'Abdurrahmaan_As-Sudais_192kbps', qc: 'Sudais', isl: 'ar.abdurrahmaansudais' }
+];
+const CR = () => CMPR.find(r => r.k === S.cmpR) || CMPR[0];
+const refUrls = (g, r = CR()) => { const [s, a] = SA(g), k = pad3(s) + pad3(a); return [...[128, 192, 64].map(b => `https://cdn.islamic.network/quran/audio/${b}/${r.isl}/${g}.mp3`), `https://verses.quran.com/${r.qc}/mp3/${k}.mp3`, `https://everyayah.com/data/${r.ev}/${k}.mp3`]; };
 function refLoad(g) {
-  if (REF.has(g)) return REF.get(g);
+  const rr = CR(), key = rr.k + ':' + g;
+  if (REF.has(key)) return REF.get(key);
   const p = (async () => {
-    for (const u of refUrls(g)) {
+    for (const u of refUrls(g, rr)) {
       try {
         const r = await fetch(u, { mode: 'cors' });
         if (!r.ok) continue;
@@ -1606,14 +1614,14 @@ function refLoad(g) {
       } catch (e) {}
     }
     // إذا منع الخادم تحليل الملف، نكتفي بمدته من مشغّل الصوت
-    for (const u of refUrls(g)) {
+    for (const u of refUrls(g, rr)) {
       const dur = await new Promise(res => { const a = new Audio(); a.preload = 'metadata'; const t = setTimeout(() => res(0), 12000); a.onloadedmetadata = () => { clearTimeout(t); res(isFinite(a.duration) ? a.duration : 0); }; a.onerror = () => { clearTimeout(t); res(0); }; a.src = u; });
       if (dur) return { dur, url: u };
     }
     return null;
   })();
-  REF.set(g, p);
-  p.then(v => { if (!v) REF.delete(g); });
+  REF.set(key, p);
+  p.then(v => { if (!v) REF.delete(key); });
   return p;
 }
 async function decode16(ab) {
@@ -1691,7 +1699,7 @@ async function recStop() {
     CM.res = analyze(u, ref, g);
     CM.phase = 'done';
     if (CM.res.ok) {
-      S.cmp = S.cmp || {}; S.cmp[g] = Math.max(S.cmp[g] || 0, CM.res.score);
+      S.cmp = S.cmp || {}; const bk = CR().k + ':' + g; S.cmp[bk] = Math.max(S.cmp[bk] || 0, CM.res.score);
       S.cmpN = (S.cmpN || 0) + 1; S.act[iso(today())] = 1; save();
       if (typeof checkBadges === 'function') setTimeout(checkBadges, 400);
     }
@@ -1829,13 +1837,13 @@ function analyze(u, ref, g) {
   const uf = feats(u), uv = vad(uf.db);
   if (!uv) return { ok: false, msg: L('لم يُلتقط صوت واضح. اقترب من الميكروفون وأعد المحاولة.', 'No clear voice was captured. Move closer to the microphone and try again.') };
   const uDur = (uv.b - uv.a + 1) * HOP / CMP_SR;
-  if (!ref) return { ok: false, msg: L('تعذّر تحميل تلاوة الحصري لهذه الآية. تحقّق من الاتصال وأعد المحاولة.', "Could not load Al-Husary's recitation of this ayah. Check the connection and try again.") };
+  if (!ref) return { ok: false, msg: L(`تعذّر تحميل تلاوة ${CR().n} لهذه الآية. تحقّق من الاتصال وأعد المحاولة.`, `Could not load ${CR().en}'s recitation of this ayah. Check the connection and try again.`) };
   if (!ref.x) {
     const hDur = Math.max(0.5, ref.dur - 0.6), r = uDur / hDur;
     return { ok: true, lite: true, uDur, hDur, r, score: Math.round(Math.max(0, 100 - Math.abs(Math.log(r)) * 180)) };
   }
   const hf = feats(ref.x), hv = vad(hf.db);
-  if (!hv) return { ok: false, msg: L('تعذّر تحليل تلاوة الحصري لهذه الآية.', "Could not analyse Al-Husary's recitation of this ayah.") };
+  if (!hv) return { ok: false, msg: L(`تعذّر تحليل تلاوة ${CR().n} لهذه الآية.`, `Could not analyse ${CR().en}'s recitation of this ayah.`) };
   const hDur = (hv.b - hv.a + 1) * HOP / CMP_SR, r = uDur / hDur;
   const warn = r < 0.4 || r > 2.8;
   const nU = uv.b - uv.a + 1, nH = hv.b - hv.a + 1, k = Math.max(1, Math.ceil(Math.sqrt(nU * nH / 3e6)));
@@ -1892,9 +1900,9 @@ function analyze(u, ref, g) {
 /* ---------- الواجهة ---------- */
 const paceTag = r => r < 0.8 ? ['fast', L('أسرع', 'Faster')] : r > 1.25 ? ['slow', L('أبطأ', 'Slower')] : ['ok', L('مناسب', 'Close')];
 function durLine(r) {
-  if (r >= 0.9 && r <= 1.1) return L('سرعتك قريبة جدًا من سرعة الحصري.', "Your pace is very close to Al-Husary's.");
-  if (r < 0.9) return L(`مدة قراءتك أقصر من الحصري بنحو ${pct((1 - r) * 100)}٪. انتبه للمدود والغنن، فهي أول ما يُختصر عند الإسراع.`, `Your reading is about ${pct((1 - r) * 100)}% shorter than Al-Husary's. Watch the madd and ghunnah, they are the first to be shortened when rushing.`);
-  return L(`مدة قراءتك أطول من الحصري بنحو ${pct((r - 1) * 100)}٪.`, `Your reading is about ${pct((r - 1) * 100)}% longer than Al-Husary's.`);
+  if (r >= 0.9 && r <= 1.1) return L(`سرعتك قريبة جدًا من سرعة ${CR().n}.`, `Your pace is very close to ${CR().en}'s.`);
+  if (r < 0.9) return L(`مدة قراءتك أقصر من ${CR().n} بنحو ${pct((1 - r) * 100)}٪. انتبه للمدود والغنن، فهي أول ما يُختصر عند الإسراع.`, `Your reading is about ${pct((1 - r) * 100)}% shorter than ${CR().en}'s. Watch the madd and ghunnah, they are the first to be shortened when rushing.`);
+  return L(`مدة قراءتك أطول من ${CR().n} بنحو ${pct((r - 1) * 100)}٪.`, `Your reading is about ${pct((r - 1) * 100)}% longer than ${CR().en}'s.`);
 }
 function cmpSvg(res) {
   const E = res.env, W = 1000, rtl = !isEn(), X = f => rtl ? W - f * W : f * W, bw = W / E.h.length;
@@ -1908,23 +1916,23 @@ function cmpSvg(res) {
     [[g.hs, g.us], [g.he, g.ue]].forEach(([h, u]) => { s += `<line x1="${X((h - E.ha) / E.nH).toFixed(1)}" y1="60" x2="${X((u - E.ua) / E.nU).toFixed(1)}" y2="108" class="ln"/>`; });
   });
   return `<svg class="cmsvg" viewBox="0 0 ${W} 166" preserveAspectRatio="none" role="img" aria-label="${L('مخطط محاذاة التلاوتين', 'Alignment of the two recitations')}">${s}</svg>
-    <div class="cmleg"><span><i class="eh"></i>${L('الحصري', 'Al-Husary')}</span><span><i class="eu"></i>${L('أنت', 'You')}</span><span><i class="sg ok"></i>${L('مناسب', 'Close')}</span><span><i class="sg fast"></i>${L('أسرع', 'Faster')}</span><span><i class="sg slow"></i>${L('أبطأ', 'Slower')}</span></div>`;
+    <div class="cmleg"><span><i class="eh"></i>${L(`${CR().n}`, `${CR().en}`)}</span><span><i class="eu"></i>${L('أنت', 'You')}</span><span><i class="sg ok"></i>${L('مناسب', 'Close')}</span><span><i class="sg fast"></i>${L('أسرع', 'Faster')}</span><span><i class="sg slow"></i>${L('أبطأ', 'Slower')}</span></div>`;
 }
 function resHTML(res) {
   if (!res.ok) return `<div class="card"><p>${esc(res.msg)}</p></div>`;
   const ring = `<div class="cmscore" style="--p:${res.score}"><b>${pct(res.score)}</b><span>${L('من ١٠٠', 'of 100')}</span></div>`;
-  const head = `<div class="row cmhead">${ring}<div><b>${L('درجة التطابق التقريبية', 'Approximate match score')}</b><p class="note">${L(`المدة: أنت ${sec(res.uDur)} ث، الحصري ${sec(res.hDur)} ث`, `Duration: you ${sec(res.uDur)} s, Al-Husary ${sec(res.hDur)} s`)}</p></div></div>
+  const head = `<div class="row cmhead">${ring}<div><b>${L('درجة التطابق التقريبية', 'Approximate match score')}</b><p class="note">${L(`المدة: أنت ${sec(res.uDur)} ث، ${CR().n} ${sec(res.hDur)} ث`, `Duration: you ${sec(res.uDur)} s, ${CR().en} ${sec(res.hDur)} s`)}</p></div></div>
     <p>${durLine(res.r)}</p>`;
-  if (res.lite) return `<div class="card">${head}<p class="note">${L('تعذّر تحليل ملف الحصري بالتفصيل على هذا الجهاز، فاقتصرت المقارنة على المدة.', "Al-Husary's file could not be analysed in detail on this device, so only the duration was compared.")}</p></div>`;
+  if (res.lite) return `<div class="card">${head}<p class="note">${L(`تعذّر تحليل ملف ${CR().n} بالتفصيل على هذا الجهاز، فاقتصرت المقارنة على المدة.`, `${CR().en}'s file could not be analysed in detail on this device, so only the duration was compared.`)}</p></div>`;
   const warn = res.warn ? `<p class="cmwarn">${L('يبدو أن التسجيل لا يطابق الآية كاملة، فالنتيجة غير دقيقة.', 'The recording does not seem to match the whole ayah, so the result is not reliable.')}</p>` : '';
   const notes = [];
-  res.extra.forEach(p => notes.push(p.len > 1.6 ? L(`توقّفت طويلًا (${sec(p.len)} ث) عند «${p.w}» تقريبًا، وقد يكون ترددًا في الحفظ.`, `You paused for a long time (${sec(p.len)} s) around «${p.w}», possibly a memorisation hesitation.`) : L(`وقفة لم يقفها الحصري عند «${p.w}» تقريبًا.`, `A pause Al-Husary did not make around «${p.w}».`)));
-  res.missed.forEach(p => notes.push(L(`وقف الحصري بعد «${p.w}» تقريبًا ووصلتَ القراءة.`, `Al-Husary paused after «${p.w}» but you continued.`)));
-  const segs = res.segs.length > 1 ? `<h3>${L('المقاطع بحسب وقفات الحصري', "Passages by Al-Husary's pauses")}</h3><div class="cmsegs">${res.segs.map(g => { const [c, t] = paceTag(g.r); return `<div class="cmseg"><span class="qtx">${esc(g.text)}</span><span class="row"><em class="tag ${c}">${t}</em><span class="note">${L(`أنت ${sec(g.u)} ث، الحصري ${sec(g.h)} ث`, `You ${sec(g.u)} s, Al-Husary ${sec(g.h)} s`)}</span></span></div>`; }).join('')}</div>` : '';
+  res.extra.forEach(p => notes.push(p.len > 1.6 ? L(`توقّفت طويلًا (${sec(p.len)} ث) عند «${p.w}» تقريبًا، وقد يكون ترددًا في الحفظ.`, `You paused for a long time (${sec(p.len)} s) around «${p.w}», possibly a memorisation hesitation.`) : L(`وقفة لم يقفها ${CR().n} عند «${p.w}» تقريبًا.`, `A pause ${CR().en} did not make around «${p.w}».`)));
+  res.missed.forEach(p => notes.push(L(`وقف ${CR().n} بعد «${p.w}» تقريبًا ووصلتَ القراءة.`, `${CR().en} paused after «${p.w}» but you continued.`)));
+  const segs = res.segs.length > 1 ? `<h3>${L(`المقاطع بحسب وقفات ${CR().n}`, `Passages by ${CR().en}'s pauses`)}</h3><div class="cmsegs">${res.segs.map(g => { const [c, t] = paceTag(g.r); return `<div class="cmseg"><span class="qtx">${esc(g.text)}</span><span class="row"><em class="tag ${c}">${t}</em><span class="note">${L(`أنت ${sec(g.u)} ث، ${CR().n} ${sec(g.h)} ث`, `You ${sec(g.u)} s, ${CR().en} ${sec(g.h)} s`)}</span></span></div>`; }).join('')}</div>` : '';
   return `<div class="card">${head}${warn}
-    <div class="cmstats"><div><b>${pct(res.pace)}</b><span>${L('تطابق السرعة', 'Pace match')}</span></div><div><b>${pct(res.pz)}</b><span>${L('تطابق الوقفات', 'Pause match')}</span></div><div><b>${AR(res.up)} / ${AR(res.hp)}</b><span>${L('وقفاتك / وقفات الحصري', 'Your pauses / his')}</span></div></div>
+    <div class="cmstats"><div><b>${pct(res.pace)}</b><span>${L('تطابق السرعة', 'Pace match')}</span></div><div><b>${pct(res.pz)}</b><span>${L('تطابق الوقفات', 'Pause match')}</span></div><div><b>${AR(res.up)} / ${AR(res.hp)}</b><span>${L(`وقفاتك / وقفات ${CR().n}`, 'Your pauses / his')}</span></div></div>
     ${cmpSvg(res)}
-    ${notes.length ? `<ul class="cmnotes">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : `<p class="note">${L('وقفاتك موافقة لوقفات الحصري.', "Your pauses match Al-Husary's.")}</p>`}
+    ${notes.length ? `<ul class="cmnotes">${notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : `<p class="note">${L(`وقفاتك موافقة لوقفات ${CR().n}.`, `Your pauses match ${CR().en}'s.`)}</p>`}
     ${segs}</div>`;
 }
 function vCmp() {
@@ -1932,9 +1940,10 @@ function vCmp() {
   if (!CM) { go('read'); return; }
   const [s, a] = SA(CM.g), i = CM.ids.indexOf(CM.g), ph = CM.phase;
   const opts = CM.ids.slice(0, 600).map(g => { const [s2, a2] = SA(g); return `<option value="${g}" ${g === CM.g ? 'selected' : ''}>${esc(nameOf(s2))} ${AR(a2)}</option>`; }).join('');
-  const best = S.cmp && S.cmp[CM.g];
+  const best = S.cmp && S.cmp[CR().k + ':' + CM.g];
   view.innerHTML = `<div class="card cmp">
-    <div class="row" style="flex-wrap:nowrap"><button class="btn sm back" data-back>→ ${L('رجوع', 'Back')}</button><h2 style="margin:0">${L('قارن مع الحصري', 'Compare with Al-Husary')}</h2></div>
+    <div class="row" style="flex-wrap:nowrap"><button class="btn sm back" data-back>→ ${L('رجوع', 'Back')}</button><h2 style="margin:0">${L(`قارن مع ${CR().n}`, `Compare with ${CR().en}`)}</h2></div>
+    <div class="cmrs" role="radiogroup" aria-label="${L('القارئ', 'Reciter')}">${CMPR.map(r => `<button class="cmr ${r.k === CR().k ? 'on' : ''}" data-cr="${r.k}" role="radio" aria-checked="${r.k === CR().k}" ${ph === 'rec' || ph === 'busy' ? 'disabled' : ''}><b>${L(r.n, r.en)}</b><span>${L(r.d, r.de)}</span></button>`).join('')}</div>
     <div class="row"><button class="btn sm" id="cmPrev" ${i <= 0 || ph === 'rec' ? 'disabled' : ''} aria-label="${L('الآية السابقة', 'Previous ayah')}">${isEn() ? '‹' : '›'}</button>
       <select id="cmG" class="sel" ${ph === 'rec' || ph === 'busy' ? 'disabled' : ''} aria-label="${L('الآية', 'Ayah')}">${opts}</select>
       <button class="btn sm" id="cmNext" ${i >= CM.ids.length - 1 || ph === 'rec' ? 'disabled' : ''} aria-label="${L('الآية التالية', 'Next ayah')}">${isEn() ? '›' : '‹'}</button></div>
@@ -1943,13 +1952,14 @@ function vCmp() {
     ${ph === 'rec' ? `<div class="cmrec"><span class="dot"></span><b>${L('جارٍ التسجيل…', 'Recording…')}</b><span id="cmTime">٠</span><div class="lvl"><i id="cmLvl"></i></div></div>
       <button class="btn pri big" id="cmStop">${L('إنهاء التسجيل', 'Stop recording')}</button>`
       : ph === 'busy' ? `<p class="cmbusy">${L('جارٍ التحليل والمقارنة…', 'Analysing and comparing…')}</p>`
-      : `<div class="row"><button class="btn pri" id="cmRec">${CM.res ? L('سجّل مرة أخرى', 'Record again') : L('ابدأ التسجيل', 'Start recording')}</button><button class="btn" id="cmHear">${L('▶ استمع للحصري', '▶ Listen to Al-Husary')}</button>${CM.res && CM.res.ok ? `<button class="btn" id="cmMine">${L('▶ تسجيلك', '▶ Your recording')}</button>` : ''}</div>
+      : `<div class="row"><button class="btn pri" id="cmRec">${CM.res ? L('سجّل مرة أخرى', 'Record again') : L('ابدأ التسجيل', 'Start recording')}</button><button class="btn" id="cmHear">${L(`▶ استمع إلى ${CR().n}`, `▶ Listen to ${CR().en}`)}</button>${CM.res && CM.res.ok ? `<button class="btn" id="cmMine">${L('▶ تسجيلك', '▶ Your recording')}</button>` : ''}</div>
         <p class="note" id="cmStat">${CM.err ? esc(CM.err) : L('اقرأ الآية كاملة بصوت واضح، ثم اضغط «إنهاء التسجيل». يتوقف التسجيل تلقائيًا بعد سكوت طويل.', 'Read the whole ayah clearly, then tap "Stop recording". Recording also stops after a long silence.')}${best ? ' ' + L(`أفضل نتيجة سابقة لهذه الآية: ${pct(best)}.`, `Your best for this ayah: ${pct(best)}.`) : ''}</p>`}
   </div>
   ${ph === 'done' && CM.res ? resHTML(CM.res) + (CM.res.ok && i < CM.ids.length - 1 ? `<button class="btn pri" id="cmGoNext">${L('الآية التالية', 'Next ayah')}</button>` : '') : ''}
   <p class="note cmdisc">${L('المقارنة تقريبية، تقيس المدة والسرعة والوقفات من الصوت فقط، ولا تحكم على صحة الحروف أو أحكام التجويد. وتبقى القراءة على الشيخ هي الأصل.', 'This comparison is approximate. It measures duration, pace and pauses from the audio only, and does not judge letters or tajweed rules. Reading to a teacher remains the reference.')}</p>`;
   const setG = g => { if (CM.rec) return; cmpAudio.pause(); CM.g = g; CM.res = null; CM.err = ''; CM.phase = 'ready'; refLoad(g); vCmp(); };
   $('#cmG').onchange = e => setG(+e.target.value);
+  view.querySelectorAll('[data-cr]').forEach(b => b.onclick = () => { if (CM.rec) return; S.cmpR = b.dataset.cr; save(); setG(CM.g); });
   $('#cmPrev').onclick = () => i > 0 && setG(CM.ids[i - 1]);
   $('#cmNext').onclick = () => i < CM.ids.length - 1 && setG(CM.ids[i + 1]);
   const gn = $('#cmGoNext'); if (gn) gn.onclick = () => { setG(CM.ids[i + 1]); window.scrollTo(0, 0); };
@@ -1959,7 +1969,7 @@ function vCmp() {
   const hb = $('#cmHear'); if (hb) hb.onclick = async () => {
     if (!cmpAudio.paused) { cmpAudio.pause(); return; }
     const r = await refLoad(CM.g);
-    cmpAudio.src = r ? r.url : refUrls(CM.g)[2];
+    cmpAudio.src = r ? r.url : refUrls(CM.g).pop();
     cmpAudio.play().catch(() => toast(L('تعذّر تشغيل الصوت، تحقّق من الاتصال', 'Could not play the audio. Check the connection.')));
   };
   const mb = $('#cmMine'); if (mb) mb.onclick = () => { if (!cmpAudio.paused) { cmpAudio.pause(); return; } cmpAudio.src = CM.wav; cmpAudio.play().catch(() => {}); };
