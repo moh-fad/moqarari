@@ -1,4 +1,4 @@
-const V = 'miqrari-v15';
+const V = 'miqrari-v16';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'qr.js', 'i18n.js', 'data/quran.js', 'manifest.webmanifest', 'icon.svg', 'fonts/amiri-quran-arabic-400-normal.woff2'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k))))); self.clients.claim(); });

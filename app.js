@@ -1299,6 +1299,10 @@ function vRead() {
   const T = iso(today());
   if (S.cnt.d !== T) S.cnt = { d: T, m: {} };
   peeked.clear();
+  // تظليل ورد اليوم ومراجعته داخل المصحف
+  const todayRow = sch.find(e => e.today) || (revOf(c) ? daysOf(c).find(e => e.today) : null);
+  const hN = new Set(!S.hlOff && todayE ? todayE.ids.filter(g => R.set.has(g)) : []), hR = new Set(!S.hlOff && todayRow && todayRow.rv ? todayRow.rv.filter(g => R.set.has(g)) : []);
+  const hc = g => hN.has(g) ? ' hl-n' : hR.has(g) ? ' hl-r' : '';
   let body = '';
   if (R.mode === 'page') {
     let lo = TOTAL, hi = 1; for (const g of R.ids) { if (g < lo) lo = g; if (g > hi) hi = g; }
@@ -1311,20 +1315,21 @@ function vRead() {
         if (!R.set.has(g)) continue;
         const [s, n] = SA(g);
         if (n === 1) h += `<span class="sura">سورة ${esc(Q.names[s - 1])}</span>${s !== 1 && s !== 9 ? `<span class="basm">${BASM}</span>` : ''}`;
-        h += `<span class="ay" data-g="${g}">${words(g)} <span class="num">﴿${AR(n)}﴾</span></span> `;
+        h += `<span class="ay${hc(g)}" data-g="${g}">${words(g)} <span class="num">﴿${AR(n)}﴾</span></span> `;
       }
       body += `<div class="page">${h}<span class="pno">${AR(pg)}</span></div>`;
     }
   } else {
     for (const g of R.ids.slice(0, 400)) {
       const [s, n] = SA(g), k = S.cnt.m[g] || 0;
-      body += `<div class="ayc ay ${k >= S.goal ? 'repdone' : ''}" data-g="${g}"><div class="t">${words(g)} <span class="num">﴿${AR(n)}﴾</span></div>
+      body += `<div class="ayc ay ${k >= S.goal ? 'repdone' : ''}${hc(g)}" data-g="${g}"><div class="t">${words(g)} <span class="num">﴿${AR(n)}﴾</span></div>
         <div class="meta"><span>${esc(nameOf(s))} ${AR(n)}، ص ${AR(pageOf(g))}</span><span class="row"><button class="btn sm aud" data-play="${g}">▶ استمع</button><a class="btn sm audl" href="${srcOf(g)}" target="_blank" rel="noopener">▶ استمع</a><button class="btn sm cnt" data-cnt="${g}" aria-label="عداد التكرار">${AR(k)}/${AR(S.goal)}</button></span></div></div>`;
     }
   }
   const quick = [];
   if (p) quick.push(`<button class="chip ${R.all ? 'on' : ''}" id="rAll">المقرر كامل</button>`);
   if (todayE) quick.push(`<button class="chip" id="rToday">${todayE.type === 'lesson' ? 'تسميع اليوم' : 'ورد اليوم'}</button>`);
+  if (todayE || (todayRow && todayRow.rv)) quick.push(`<button class="chip ${S.hlOff ? '' : 'on'}" id="hlBtn" aria-pressed="${!S.hlOff}">تظليل ورد اليوم</button>`);
   view.innerHTML = `
     <div class="rbar">
       <div class="row" style="flex-wrap:nowrap">${R.all ? '' : '<button class="btn sm back" data-back>→ رجوع</button>'}<div class="rtitle">${esc(R.title)}</div></div>
@@ -1354,9 +1359,11 @@ function vRead() {
       </div>
       <p class="note emb-note">${R.mode === 'ayah' ? 'تُفتح تلاوة الحصري في المتصفح خارج التطبيق.' : ''}</p>
     </div>
+    ${hN.size || hR.size ? `<div class="hleg">${hN.size ? `<span><i class="hl-n"></i>${todayE.type === 'lesson' ? 'تسميع اليوم' : 'ورد اليوم'}</span>` : ''}${hR.size ? '<span><i class="hl-r"></i>مراجعة اليوم</span>' : ''}</div>` : ''}
     <div id="txt">${body}</div>`;
   $('#hideSel').value = R.hide; applyHide();
   const ra = $('#rAll'); if (ra) ra.onclick = () => { R.all = true; render(); };
+  const hb = $('#hlBtn'); if (hb) hb.onclick = () => { S.hlOff = !S.hlOff; save(); render(); };
   const rt = $('#rToday'); if (rt) rt.onclick = () => openReader(todayE.ids, `${todayE.type === 'lesson' ? 'تسميع' : 'ورد'} اليوم: ${idsTxt(todayE.ids)}`);
   view.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { R.mode = b.dataset.m; stopRecite(); render(); });
   $('#hideSel').onchange = e => { R.hide = e.target.value; applyHide(); };
@@ -1389,6 +1396,7 @@ function vRead() {
   };
   markPlaying();
   if (!R.all && !PL && R.mode === 'page') { const f = document.querySelector('#txt .ay:not(.out)'); if (f) requestAnimationFrame(() => f.scrollIntoView({ block: 'start' })); }
+  else if (R.all && !PL && !R.seen) { R.seen = 1; const f = document.querySelector('#txt .hl-n, #txt .hl-r'); if (f) requestAnimationFrame(() => f.scrollIntoView({ block: 'center' })); }
 }
 function applyHide() {
   const t = $('#txt'); if (!t) return;

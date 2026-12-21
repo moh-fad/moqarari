@@ -412,3 +412,14 @@ details[open]>:not(summary){animation:fin .3s ease}
 .nextw{margin-top:14px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.12);display:grid;gap:4px}
 .nextw span{font-size:14px;opacity:.9}.nextw b{font-family:var(--q);font-size:22px;font-weight:400}
 .nextw .btn{justify-self:start;margin-top:4px}
+/* تظليل ورد اليوم في المصحف */
+:root{--hln:light-dark(#ffe27a,#7a5f12);--hlr:light-dark(#cdebd3,#1f4d33)}
+.page .ay.hl-n,.page .ay.hl-r{border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 2px}
+.page .ay.hl-n{background:linear-gradient(transparent 12%,color-mix(in srgb,var(--hln) 80%,transparent) 12%,color-mix(in srgb,var(--hln) 80%,transparent) 92%,transparent 92%)}
+.page .ay.hl-r{background:linear-gradient(transparent 12%,color-mix(in srgb,var(--hlr) 85%,transparent) 12%,color-mix(in srgb,var(--hlr) 85%,transparent) 92%,transparent 92%)}
+.ayc.hl-n{background:color-mix(in srgb,var(--hln) 35%,var(--paper));border-color:color-mix(in srgb,var(--hln) 80%,var(--line));border-inline-start:5px solid var(--hln)}
+.ayc.hl-r{background:color-mix(in srgb,var(--hlr) 40%,var(--paper));border-color:var(--hlr);border-inline-start:5px solid var(--hlr)}
+.hleg{display:flex;gap:16px;font-size:13.5px;color:var(--mute);margin:8px 4px 0}
+.hleg span{display:inline-flex;align-items:center;gap:6px}
+.hleg i{width:22px;height:12px;border-radius:3px;display:inline-block}
+.hleg i.hl-n{background:var(--hln)}.hleg i.hl-r{background:var(--hlr)}
